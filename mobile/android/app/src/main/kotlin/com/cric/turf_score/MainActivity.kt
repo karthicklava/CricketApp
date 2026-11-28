@@ -1,4 +1,4 @@
-package com.example.cricket_scorer
+package com.cric.turf_score
 
 import android.content.ComponentName
 import android.content.pm.PackageManager

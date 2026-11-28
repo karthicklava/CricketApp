@@ -161,6 +161,34 @@ void main() {
     expect(value.state.activeInnings.activeOverId, isNotNull);
   });
 
+  test('restart undo preserves both overs and reuses only the last position',
+      () {
+    final value = engine();
+    completeOver(value);
+    value.selectNextBowler('b2');
+    final original = value.recordDelivery(
+      eventId: 'wide-before-restart',
+      scorerDeviceId: 'device',
+      extrasType: ExtrasType.wide,
+      wideRuns: 1,
+    );
+    final restored =
+        CricketScoringEngine(MatchState.fromJson(value.state.toJson()));
+
+    expect(restored.undoLastDelivery()?.eventId, original.eventId);
+    expect(restored.state.events.length, 6);
+    expect(restored.state.activeInnings.legalBallsBowled, 6);
+    expect(restored.state.activeInnings.totalRuns, 0);
+    expect(restored.state.activeInnings.currentBowlerId, 'b2');
+    final replacement = restored.recordDelivery(
+      eventId: 'replacement',
+      scorerDeviceId: 'device',
+    );
+    expect(replacement.overNumber, original.overNumber);
+    expect(replacement.sequenceInOver, original.sequenceInOver);
+    expect(replacement.eventSequence, original.eventSequence);
+  });
+
   test('persisted awaiting state survives serialization', () {
     final value = engine();
     completeOver(value);

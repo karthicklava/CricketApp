@@ -4,7 +4,7 @@ import 'package:cricket_scorer/data/local/database.dart';
 import 'package:cricket_scorer/presentation/common/widgets/sports_ui.dart';
 
 /// Reusable team card widget ensuring consistent responsive layout,
-/// compact captain indicator (C chip), and clean single-line truncation.
+/// compact captain indicator and room for roster details.
 class TeamCard extends StatelessWidget {
   const TeamCard({
     super.key,
@@ -27,9 +27,14 @@ class TeamCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final teamColor = team.color != null
-        ? Color(int.parse(team.color!.replaceFirst('#', '0xFF')))
-        : AppColors.primary;
+    final accent =
+        int.tryParse(team.color?.replaceFirst('#', '') ?? '', radix: 16);
+    final teamColor =
+        accent == null ? AppColors.primary : Color(accent | 0xFF000000);
+    final badgeTextColor =
+        ThemeData.estimateBrightnessForColor(teamColor) == Brightness.dark
+            ? Colors.white
+            : AppColors.textPrimary;
 
     final captain = players.firstWhere(
       (p) => p.isCaptain,
@@ -61,12 +66,18 @@ class TeamCard extends StatelessWidget {
                 CircleAvatar(
                   radius: 20,
                   backgroundColor: teamColor,
-                  child: Text(
-                    team.shortName,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
+                  child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        team.shortName,
+                        style: TextStyle(
+                          color: badgeTextColor,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -127,7 +138,7 @@ class TeamCard extends StatelessWidget {
                                       vertical: 1,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFE8F5E9),
+                                      color: AppColors.primaryTint,
                                       borderRadius: BorderRadius.circular(4),
                                       border: Border.all(
                                         color: AppColors.primary
@@ -156,7 +167,7 @@ class TeamCard extends StatelessWidget {
                               ],
                             ],
                           ),
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
                     ],
@@ -176,8 +187,8 @@ class TeamCard extends StatelessWidget {
                         IconButton(
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(
-                            minWidth: 36,
-                            minHeight: 36,
+                            minWidth: 48,
+                            minHeight: 48,
                           ),
                           icon: const Icon(
                             Icons.person_add_rounded,
@@ -191,8 +202,8 @@ class TeamCard extends StatelessWidget {
                         IconButton(
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(
-                            minWidth: 36,
-                            minHeight: 36,
+                            minWidth: 48,
+                            minHeight: 48,
                           ),
                           icon: const Icon(
                             Icons.edit_rounded,

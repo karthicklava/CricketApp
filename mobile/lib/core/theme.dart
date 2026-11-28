@@ -1,21 +1,25 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const Color primary = Color(0xFF0B6E4F);
-  static const Color primaryLight = Color(0xFF15936B);
-  static const Color primaryDark = Color(0xFF07513B);
-  static const Color accent = Color(0xFFFFB000);
-  static const Color background = Color(0xFFF5F7FA);
+  static const Color primary = Color(0xFF344A61);
+  static const Color primaryLight = Color(0xFF536D85);
+  static const Color primaryDark = Color(0xFF26394B);
+  static const Color primaryTint = Color(0xFFE8EDF1);
+  static const Color heroInk = Color(0xFF202A34);
+  static const Color heroLabel = Color(0xFFDCE3EA);
+  static const Color heroAccent = Color(0xFFD5C3A3);
+  static const Color accent = Color(0xFF806235);
+  static const Color background = Color(0xFFF3F5F6);
   static const Color surface = Color(0xFFFFFFFF);
   static const Color cardBg = Color(0xFFFFFFFF);
-  static const Color outline = Color(0xFFE4E9EF);
+  static const Color outline = Color(0xFFDCE1E6);
 
-  static const Color textPrimary = Color(0xFF17212B);
-  static const Color textSecondary = Color(0xFF66727F);
+  static const Color textPrimary = Color(0xFF202831);
+  static const Color textSecondary = Color(0xFF52606D);
 
-  static const Color wicketRed = Color(0xFFD83A52);
-  static const Color wicketRedLight = Color(0xFFFFE8EC);
-  static const Color undoAmber = Color(0xFFFFB000);
+  static const Color wicketRed = Color(0xFFA52A3A);
+  static const Color wicketRedLight = Color(0xFFF8E9EB);
+  static const Color undoAmber = Color(0xFF806235);
   static const Color boundaryFourBlue = Color(0xFF1677D2);
   static const Color boundarySixPurple = Color(0xFF7756C7);
 
@@ -32,11 +36,14 @@ class AppSpacing {
 }
 
 class AppCtaStyle {
-  static const double height = 52;
+  static const double height = 48;
   static const double iconSize = 20;
-  static const double horizontalPadding = 24;
-  static const double elevation = 1;
-  static const OutlinedBorder shape = StadiumBorder();
+  static const double horizontalPadding = 12;
+  static const double elevation = 0;
+  static const double radius = 10;
+  static const OutlinedBorder shape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(radius)),
+  );
 
   const AppCtaStyle._();
 }
@@ -83,7 +90,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(14),
           side: const BorderSide(color: AppColors.outline),
         ),
       ),
@@ -147,6 +154,29 @@ class AppTheme {
               textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
         ),
       ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          minimumSize:
+              const WidgetStatePropertyAll(Size(0, AppCtaStyle.height)),
+          shape: const WidgetStatePropertyAll(AppCtaStyle.shape),
+          side: const WidgetStatePropertyAll(
+              BorderSide(color: AppColors.outline)),
+          foregroundColor: const WidgetStatePropertyAll(AppColors.textPrimary),
+          backgroundColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected)
+                  ? AppColors.primaryTint
+                  : AppColors.surface),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        titleTextStyle:
+            textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+        contentTextStyle:
+            textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
@@ -179,7 +209,7 @@ class AppTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         side: const BorderSide(color: AppColors.outline),
         backgroundColor: Colors.white,
-        selectedColor: const Color(0xFFE3F3ED),
+        selectedColor: AppColors.primaryTint,
         labelStyle:
             textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -188,13 +218,13 @@ class AppTheme {
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
         elevation: 4,
-        shape: StadiumBorder(),
+        shape: AppCtaStyle.shape,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 68,
+        height: 64,
         elevation: 0,
         backgroundColor: Colors.white,
-        indicatorColor: const Color(0xFFE1F2EC),
+        indicatorColor: AppColors.primaryTint,
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
         ),
@@ -223,11 +253,6 @@ class AppTheme {
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: AppColors.textPrimary,
@@ -236,7 +261,7 @@ class AppTheme {
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         color: AppColors.primary,
-        linearTrackColor: Color(0xFFE1F2EC),
+        linearTrackColor: AppColors.primaryTint,
       ),
       dividerTheme: const DividerThemeData(color: AppColors.outline, space: 1),
     );

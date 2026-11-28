@@ -4783,26 +4783,72 @@ class $SyncQueueTableTable extends SyncQueueTable
       requiredDuringInsert: false,
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _entityTypeMeta =
+      const VerificationMeta('entityType');
+  @override
+  late final GeneratedColumn<String> entityType = GeneratedColumn<String>(
+      'entity_type', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('delivery'));
+  static const VerificationMeta _entityIdMeta =
+      const VerificationMeta('entityId');
+  @override
+  late final GeneratedColumn<String> entityId = GeneratedColumn<String>(
+      'entity_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _operationMeta =
+      const VerificationMeta('operation');
+  @override
+  late final GeneratedColumn<String> operation = GeneratedColumn<String>(
+      'operation', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('create'));
+  static const VerificationMeta _priorityMeta =
+      const VerificationMeta('priority');
+  @override
+  late final GeneratedColumn<int> priority = GeneratedColumn<int>(
+      'priority', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(8));
+  static const VerificationMeta _dependencyEntityTypeMeta =
+      const VerificationMeta('dependencyEntityType');
+  @override
+  late final GeneratedColumn<String> dependencyEntityType =
+      GeneratedColumn<String>('dependency_entity_type', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _dependencyEntityIdMeta =
+      const VerificationMeta('dependencyEntityId');
+  @override
+  late final GeneratedColumn<String> dependencyEntityId =
+      GeneratedColumn<String>('dependency_entity_id', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _eventIdMeta =
       const VerificationMeta('eventId');
   @override
   late final GeneratedColumn<String> eventId = GeneratedColumn<String>(
-      'event_id', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: true,
-      defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'));
+      'event_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _matchIdMeta =
       const VerificationMeta('matchId');
   @override
   late final GeneratedColumn<String> matchId = GeneratedColumn<String>(
       'match_id', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   static const VerificationMeta _payloadJsonMeta =
       const VerificationMeta('payloadJson');
   @override
   late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
       'payload_json', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('{}'));
   static const VerificationMeta _attemptsMeta =
       const VerificationMeta('attempts');
   @override
@@ -4811,6 +4857,18 @@ class $SyncQueueTableTable extends SyncQueueTable
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(0));
+  static const VerificationMeta _nextRetryAtMeta =
+      const VerificationMeta('nextRetryAt');
+  @override
+  late final GeneratedColumn<int> nextRetryAt = GeneratedColumn<int>(
+      'next_retry_at', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _lastAttemptAtMeta =
+      const VerificationMeta('lastAttemptAt');
+  @override
+  late final GeneratedColumn<int> lastAttemptAt = GeneratedColumn<int>(
+      'last_attempt_at', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -4824,9 +4882,42 @@ class $SyncQueueTableTable extends SyncQueueTable
   late final GeneratedColumn<String> errorMessage = GeneratedColumn<String>(
       'error_message', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
   @override
-  List<GeneratedColumn> get $columns =>
-      [id, eventId, matchId, payloadJson, attempts, status, errorMessage];
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        entityType,
+        entityId,
+        operation,
+        priority,
+        dependencyEntityType,
+        dependencyEntityId,
+        eventId,
+        matchId,
+        payloadJson,
+        attempts,
+        nextRetryAt,
+        lastAttemptAt,
+        status,
+        errorMessage,
+        createdAt,
+        updatedAt
+      ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -4840,29 +4931,65 @@ class $SyncQueueTableTable extends SyncQueueTable
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     }
+    if (data.containsKey('entity_type')) {
+      context.handle(
+          _entityTypeMeta,
+          entityType.isAcceptableOrUnknown(
+              data['entity_type']!, _entityTypeMeta));
+    }
+    if (data.containsKey('entity_id')) {
+      context.handle(_entityIdMeta,
+          entityId.isAcceptableOrUnknown(data['entity_id']!, _entityIdMeta));
+    }
+    if (data.containsKey('operation')) {
+      context.handle(_operationMeta,
+          operation.isAcceptableOrUnknown(data['operation']!, _operationMeta));
+    }
+    if (data.containsKey('priority')) {
+      context.handle(_priorityMeta,
+          priority.isAcceptableOrUnknown(data['priority']!, _priorityMeta));
+    }
+    if (data.containsKey('dependency_entity_type')) {
+      context.handle(
+          _dependencyEntityTypeMeta,
+          dependencyEntityType.isAcceptableOrUnknown(
+              data['dependency_entity_type']!, _dependencyEntityTypeMeta));
+    }
+    if (data.containsKey('dependency_entity_id')) {
+      context.handle(
+          _dependencyEntityIdMeta,
+          dependencyEntityId.isAcceptableOrUnknown(
+              data['dependency_entity_id']!, _dependencyEntityIdMeta));
+    }
     if (data.containsKey('event_id')) {
       context.handle(_eventIdMeta,
           eventId.isAcceptableOrUnknown(data['event_id']!, _eventIdMeta));
-    } else if (isInserting) {
-      context.missing(_eventIdMeta);
     }
     if (data.containsKey('match_id')) {
       context.handle(_matchIdMeta,
           matchId.isAcceptableOrUnknown(data['match_id']!, _matchIdMeta));
-    } else if (isInserting) {
-      context.missing(_matchIdMeta);
     }
     if (data.containsKey('payload_json')) {
       context.handle(
           _payloadJsonMeta,
           payloadJson.isAcceptableOrUnknown(
               data['payload_json']!, _payloadJsonMeta));
-    } else if (isInserting) {
-      context.missing(_payloadJsonMeta);
     }
     if (data.containsKey('attempts')) {
       context.handle(_attemptsMeta,
           attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta));
+    }
+    if (data.containsKey('next_retry_at')) {
+      context.handle(
+          _nextRetryAtMeta,
+          nextRetryAt.isAcceptableOrUnknown(
+              data['next_retry_at']!, _nextRetryAtMeta));
+    }
+    if (data.containsKey('last_attempt_at')) {
+      context.handle(
+          _lastAttemptAtMeta,
+          lastAttemptAt.isAcceptableOrUnknown(
+              data['last_attempt_at']!, _lastAttemptAtMeta));
     }
     if (data.containsKey('status')) {
       context.handle(_statusMeta,
@@ -4873,6 +5000,14 @@ class $SyncQueueTableTable extends SyncQueueTable
           _errorMessageMeta,
           errorMessage.isAcceptableOrUnknown(
               data['error_message']!, _errorMessageMeta));
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
     }
     return context;
   }
@@ -4885,18 +5020,39 @@ class $SyncQueueTableTable extends SyncQueueTable
     return SyncQueueTableData(
       id: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      entityType: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}entity_type'])!,
+      entityId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}entity_id'])!,
+      operation: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}operation'])!,
+      priority: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}priority'])!,
+      dependencyEntityType: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}dependency_entity_type']),
+      dependencyEntityId: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}dependency_entity_id']),
       eventId: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}event_id'])!,
+          .read(DriftSqlType.string, data['${effectivePrefix}event_id']),
       matchId: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}match_id'])!,
       payloadJson: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}payload_json'])!,
       attempts: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}attempts'])!,
+      nextRetryAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}next_retry_at']),
+      lastAttemptAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}last_attempt_at']),
       status: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
       errorMessage: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}error_message']),
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}created_at'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}updated_at'])!,
     );
   }
 
@@ -4909,46 +5065,106 @@ class $SyncQueueTableTable extends SyncQueueTable
 class SyncQueueTableData extends DataClass
     implements Insertable<SyncQueueTableData> {
   final int id;
-  final String eventId;
+  final String entityType;
+  final String entityId;
+  final String operation;
+  final int priority;
+  final String? dependencyEntityType;
+  final String? dependencyEntityId;
+  final String? eventId;
   final String matchId;
   final String payloadJson;
   final int attempts;
+  final int? nextRetryAt;
+  final int? lastAttemptAt;
   final String status;
   final String? errorMessage;
+  final int createdAt;
+  final int updatedAt;
   const SyncQueueTableData(
       {required this.id,
-      required this.eventId,
+      required this.entityType,
+      required this.entityId,
+      required this.operation,
+      required this.priority,
+      this.dependencyEntityType,
+      this.dependencyEntityId,
+      this.eventId,
       required this.matchId,
       required this.payloadJson,
       required this.attempts,
+      this.nextRetryAt,
+      this.lastAttemptAt,
       required this.status,
-      this.errorMessage});
+      this.errorMessage,
+      required this.createdAt,
+      required this.updatedAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
-    map['event_id'] = Variable<String>(eventId);
+    map['entity_type'] = Variable<String>(entityType);
+    map['entity_id'] = Variable<String>(entityId);
+    map['operation'] = Variable<String>(operation);
+    map['priority'] = Variable<int>(priority);
+    if (!nullToAbsent || dependencyEntityType != null) {
+      map['dependency_entity_type'] = Variable<String>(dependencyEntityType);
+    }
+    if (!nullToAbsent || dependencyEntityId != null) {
+      map['dependency_entity_id'] = Variable<String>(dependencyEntityId);
+    }
+    if (!nullToAbsent || eventId != null) {
+      map['event_id'] = Variable<String>(eventId);
+    }
     map['match_id'] = Variable<String>(matchId);
     map['payload_json'] = Variable<String>(payloadJson);
     map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || nextRetryAt != null) {
+      map['next_retry_at'] = Variable<int>(nextRetryAt);
+    }
+    if (!nullToAbsent || lastAttemptAt != null) {
+      map['last_attempt_at'] = Variable<int>(lastAttemptAt);
+    }
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || errorMessage != null) {
       map['error_message'] = Variable<String>(errorMessage);
     }
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
     return map;
   }
 
   SyncQueueTableCompanion toCompanion(bool nullToAbsent) {
     return SyncQueueTableCompanion(
       id: Value(id),
-      eventId: Value(eventId),
+      entityType: Value(entityType),
+      entityId: Value(entityId),
+      operation: Value(operation),
+      priority: Value(priority),
+      dependencyEntityType: dependencyEntityType == null && nullToAbsent
+          ? const Value.absent()
+          : Value(dependencyEntityType),
+      dependencyEntityId: dependencyEntityId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(dependencyEntityId),
+      eventId: eventId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(eventId),
       matchId: Value(matchId),
       payloadJson: Value(payloadJson),
       attempts: Value(attempts),
+      nextRetryAt: nextRetryAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nextRetryAt),
+      lastAttemptAt: lastAttemptAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastAttemptAt),
       status: Value(status),
       errorMessage: errorMessage == null && nullToAbsent
           ? const Value.absent()
           : Value(errorMessage),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
     );
   }
 
@@ -4957,12 +5173,24 @@ class SyncQueueTableData extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return SyncQueueTableData(
       id: serializer.fromJson<int>(json['id']),
-      eventId: serializer.fromJson<String>(json['eventId']),
+      entityType: serializer.fromJson<String>(json['entityType']),
+      entityId: serializer.fromJson<String>(json['entityId']),
+      operation: serializer.fromJson<String>(json['operation']),
+      priority: serializer.fromJson<int>(json['priority']),
+      dependencyEntityType:
+          serializer.fromJson<String?>(json['dependencyEntityType']),
+      dependencyEntityId:
+          serializer.fromJson<String?>(json['dependencyEntityId']),
+      eventId: serializer.fromJson<String?>(json['eventId']),
       matchId: serializer.fromJson<String>(json['matchId']),
       payloadJson: serializer.fromJson<String>(json['payloadJson']),
       attempts: serializer.fromJson<int>(json['attempts']),
+      nextRetryAt: serializer.fromJson<int?>(json['nextRetryAt']),
+      lastAttemptAt: serializer.fromJson<int?>(json['lastAttemptAt']),
       status: serializer.fromJson<String>(json['status']),
       errorMessage: serializer.fromJson<String?>(json['errorMessage']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
   }
   @override
@@ -4970,45 +5198,98 @@ class SyncQueueTableData extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
-      'eventId': serializer.toJson<String>(eventId),
+      'entityType': serializer.toJson<String>(entityType),
+      'entityId': serializer.toJson<String>(entityId),
+      'operation': serializer.toJson<String>(operation),
+      'priority': serializer.toJson<int>(priority),
+      'dependencyEntityType': serializer.toJson<String?>(dependencyEntityType),
+      'dependencyEntityId': serializer.toJson<String?>(dependencyEntityId),
+      'eventId': serializer.toJson<String?>(eventId),
       'matchId': serializer.toJson<String>(matchId),
       'payloadJson': serializer.toJson<String>(payloadJson),
       'attempts': serializer.toJson<int>(attempts),
+      'nextRetryAt': serializer.toJson<int?>(nextRetryAt),
+      'lastAttemptAt': serializer.toJson<int?>(lastAttemptAt),
       'status': serializer.toJson<String>(status),
       'errorMessage': serializer.toJson<String?>(errorMessage),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
     };
   }
 
   SyncQueueTableData copyWith(
           {int? id,
-          String? eventId,
+          String? entityType,
+          String? entityId,
+          String? operation,
+          int? priority,
+          Value<String?> dependencyEntityType = const Value.absent(),
+          Value<String?> dependencyEntityId = const Value.absent(),
+          Value<String?> eventId = const Value.absent(),
           String? matchId,
           String? payloadJson,
           int? attempts,
+          Value<int?> nextRetryAt = const Value.absent(),
+          Value<int?> lastAttemptAt = const Value.absent(),
           String? status,
-          Value<String?> errorMessage = const Value.absent()}) =>
+          Value<String?> errorMessage = const Value.absent(),
+          int? createdAt,
+          int? updatedAt}) =>
       SyncQueueTableData(
         id: id ?? this.id,
-        eventId: eventId ?? this.eventId,
+        entityType: entityType ?? this.entityType,
+        entityId: entityId ?? this.entityId,
+        operation: operation ?? this.operation,
+        priority: priority ?? this.priority,
+        dependencyEntityType: dependencyEntityType.present
+            ? dependencyEntityType.value
+            : this.dependencyEntityType,
+        dependencyEntityId: dependencyEntityId.present
+            ? dependencyEntityId.value
+            : this.dependencyEntityId,
+        eventId: eventId.present ? eventId.value : this.eventId,
         matchId: matchId ?? this.matchId,
         payloadJson: payloadJson ?? this.payloadJson,
         attempts: attempts ?? this.attempts,
+        nextRetryAt: nextRetryAt.present ? nextRetryAt.value : this.nextRetryAt,
+        lastAttemptAt:
+            lastAttemptAt.present ? lastAttemptAt.value : this.lastAttemptAt,
         status: status ?? this.status,
         errorMessage:
             errorMessage.present ? errorMessage.value : this.errorMessage,
+        createdAt: createdAt ?? this.createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
       );
   SyncQueueTableData copyWithCompanion(SyncQueueTableCompanion data) {
     return SyncQueueTableData(
       id: data.id.present ? data.id.value : this.id,
+      entityType:
+          data.entityType.present ? data.entityType.value : this.entityType,
+      entityId: data.entityId.present ? data.entityId.value : this.entityId,
+      operation: data.operation.present ? data.operation.value : this.operation,
+      priority: data.priority.present ? data.priority.value : this.priority,
+      dependencyEntityType: data.dependencyEntityType.present
+          ? data.dependencyEntityType.value
+          : this.dependencyEntityType,
+      dependencyEntityId: data.dependencyEntityId.present
+          ? data.dependencyEntityId.value
+          : this.dependencyEntityId,
       eventId: data.eventId.present ? data.eventId.value : this.eventId,
       matchId: data.matchId.present ? data.matchId.value : this.matchId,
       payloadJson:
           data.payloadJson.present ? data.payloadJson.value : this.payloadJson,
       attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      nextRetryAt:
+          data.nextRetryAt.present ? data.nextRetryAt.value : this.nextRetryAt,
+      lastAttemptAt: data.lastAttemptAt.present
+          ? data.lastAttemptAt.value
+          : this.lastAttemptAt,
       status: data.status.present ? data.status.value : this.status,
       errorMessage: data.errorMessage.present
           ? data.errorMessage.value
           : this.errorMessage,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
 
@@ -5016,96 +5297,202 @@ class SyncQueueTableData extends DataClass
   String toString() {
     return (StringBuffer('SyncQueueTableData(')
           ..write('id: $id, ')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('operation: $operation, ')
+          ..write('priority: $priority, ')
+          ..write('dependencyEntityType: $dependencyEntityType, ')
+          ..write('dependencyEntityId: $dependencyEntityId, ')
           ..write('eventId: $eventId, ')
           ..write('matchId: $matchId, ')
           ..write('payloadJson: $payloadJson, ')
           ..write('attempts: $attempts, ')
+          ..write('nextRetryAt: $nextRetryAt, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
           ..write('status: $status, ')
-          ..write('errorMessage: $errorMessage')
+          ..write('errorMessage: $errorMessage, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(
-      id, eventId, matchId, payloadJson, attempts, status, errorMessage);
+      id,
+      entityType,
+      entityId,
+      operation,
+      priority,
+      dependencyEntityType,
+      dependencyEntityId,
+      eventId,
+      matchId,
+      payloadJson,
+      attempts,
+      nextRetryAt,
+      lastAttemptAt,
+      status,
+      errorMessage,
+      createdAt,
+      updatedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is SyncQueueTableData &&
           other.id == this.id &&
+          other.entityType == this.entityType &&
+          other.entityId == this.entityId &&
+          other.operation == this.operation &&
+          other.priority == this.priority &&
+          other.dependencyEntityType == this.dependencyEntityType &&
+          other.dependencyEntityId == this.dependencyEntityId &&
           other.eventId == this.eventId &&
           other.matchId == this.matchId &&
           other.payloadJson == this.payloadJson &&
           other.attempts == this.attempts &&
+          other.nextRetryAt == this.nextRetryAt &&
+          other.lastAttemptAt == this.lastAttemptAt &&
           other.status == this.status &&
-          other.errorMessage == this.errorMessage);
+          other.errorMessage == this.errorMessage &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
 }
 
 class SyncQueueTableCompanion extends UpdateCompanion<SyncQueueTableData> {
   final Value<int> id;
-  final Value<String> eventId;
+  final Value<String> entityType;
+  final Value<String> entityId;
+  final Value<String> operation;
+  final Value<int> priority;
+  final Value<String?> dependencyEntityType;
+  final Value<String?> dependencyEntityId;
+  final Value<String?> eventId;
   final Value<String> matchId;
   final Value<String> payloadJson;
   final Value<int> attempts;
+  final Value<int?> nextRetryAt;
+  final Value<int?> lastAttemptAt;
   final Value<String> status;
   final Value<String?> errorMessage;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
   const SyncQueueTableCompanion({
     this.id = const Value.absent(),
+    this.entityType = const Value.absent(),
+    this.entityId = const Value.absent(),
+    this.operation = const Value.absent(),
+    this.priority = const Value.absent(),
+    this.dependencyEntityType = const Value.absent(),
+    this.dependencyEntityId = const Value.absent(),
     this.eventId = const Value.absent(),
     this.matchId = const Value.absent(),
     this.payloadJson = const Value.absent(),
     this.attempts = const Value.absent(),
+    this.nextRetryAt = const Value.absent(),
+    this.lastAttemptAt = const Value.absent(),
     this.status = const Value.absent(),
     this.errorMessage = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
   });
   SyncQueueTableCompanion.insert({
     this.id = const Value.absent(),
-    required String eventId,
-    required String matchId,
-    required String payloadJson,
+    this.entityType = const Value.absent(),
+    this.entityId = const Value.absent(),
+    this.operation = const Value.absent(),
+    this.priority = const Value.absent(),
+    this.dependencyEntityType = const Value.absent(),
+    this.dependencyEntityId = const Value.absent(),
+    this.eventId = const Value.absent(),
+    this.matchId = const Value.absent(),
+    this.payloadJson = const Value.absent(),
     this.attempts = const Value.absent(),
+    this.nextRetryAt = const Value.absent(),
+    this.lastAttemptAt = const Value.absent(),
     this.status = const Value.absent(),
     this.errorMessage = const Value.absent(),
-  })  : eventId = Value(eventId),
-        matchId = Value(matchId),
-        payloadJson = Value(payloadJson);
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
   static Insertable<SyncQueueTableData> custom({
     Expression<int>? id,
+    Expression<String>? entityType,
+    Expression<String>? entityId,
+    Expression<String>? operation,
+    Expression<int>? priority,
+    Expression<String>? dependencyEntityType,
+    Expression<String>? dependencyEntityId,
     Expression<String>? eventId,
     Expression<String>? matchId,
     Expression<String>? payloadJson,
     Expression<int>? attempts,
+    Expression<int>? nextRetryAt,
+    Expression<int>? lastAttemptAt,
     Expression<String>? status,
     Expression<String>? errorMessage,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (entityType != null) 'entity_type': entityType,
+      if (entityId != null) 'entity_id': entityId,
+      if (operation != null) 'operation': operation,
+      if (priority != null) 'priority': priority,
+      if (dependencyEntityType != null)
+        'dependency_entity_type': dependencyEntityType,
+      if (dependencyEntityId != null)
+        'dependency_entity_id': dependencyEntityId,
       if (eventId != null) 'event_id': eventId,
       if (matchId != null) 'match_id': matchId,
       if (payloadJson != null) 'payload_json': payloadJson,
       if (attempts != null) 'attempts': attempts,
+      if (nextRetryAt != null) 'next_retry_at': nextRetryAt,
+      if (lastAttemptAt != null) 'last_attempt_at': lastAttemptAt,
       if (status != null) 'status': status,
       if (errorMessage != null) 'error_message': errorMessage,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
     });
   }
 
   SyncQueueTableCompanion copyWith(
       {Value<int>? id,
-      Value<String>? eventId,
+      Value<String>? entityType,
+      Value<String>? entityId,
+      Value<String>? operation,
+      Value<int>? priority,
+      Value<String?>? dependencyEntityType,
+      Value<String?>? dependencyEntityId,
+      Value<String?>? eventId,
       Value<String>? matchId,
       Value<String>? payloadJson,
       Value<int>? attempts,
+      Value<int?>? nextRetryAt,
+      Value<int?>? lastAttemptAt,
       Value<String>? status,
-      Value<String?>? errorMessage}) {
+      Value<String?>? errorMessage,
+      Value<int>? createdAt,
+      Value<int>? updatedAt}) {
     return SyncQueueTableCompanion(
       id: id ?? this.id,
+      entityType: entityType ?? this.entityType,
+      entityId: entityId ?? this.entityId,
+      operation: operation ?? this.operation,
+      priority: priority ?? this.priority,
+      dependencyEntityType: dependencyEntityType ?? this.dependencyEntityType,
+      dependencyEntityId: dependencyEntityId ?? this.dependencyEntityId,
       eventId: eventId ?? this.eventId,
       matchId: matchId ?? this.matchId,
       payloadJson: payloadJson ?? this.payloadJson,
       attempts: attempts ?? this.attempts,
+      nextRetryAt: nextRetryAt ?? this.nextRetryAt,
+      lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
       status: status ?? this.status,
       errorMessage: errorMessage ?? this.errorMessage,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -5114,6 +5501,25 @@ class SyncQueueTableCompanion extends UpdateCompanion<SyncQueueTableData> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<int>(id.value);
+    }
+    if (entityType.present) {
+      map['entity_type'] = Variable<String>(entityType.value);
+    }
+    if (entityId.present) {
+      map['entity_id'] = Variable<String>(entityId.value);
+    }
+    if (operation.present) {
+      map['operation'] = Variable<String>(operation.value);
+    }
+    if (priority.present) {
+      map['priority'] = Variable<int>(priority.value);
+    }
+    if (dependencyEntityType.present) {
+      map['dependency_entity_type'] =
+          Variable<String>(dependencyEntityType.value);
+    }
+    if (dependencyEntityId.present) {
+      map['dependency_entity_id'] = Variable<String>(dependencyEntityId.value);
     }
     if (eventId.present) {
       map['event_id'] = Variable<String>(eventId.value);
@@ -5127,11 +5533,23 @@ class SyncQueueTableCompanion extends UpdateCompanion<SyncQueueTableData> {
     if (attempts.present) {
       map['attempts'] = Variable<int>(attempts.value);
     }
+    if (nextRetryAt.present) {
+      map['next_retry_at'] = Variable<int>(nextRetryAt.value);
+    }
+    if (lastAttemptAt.present) {
+      map['last_attempt_at'] = Variable<int>(lastAttemptAt.value);
+    }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
     }
     if (errorMessage.present) {
       map['error_message'] = Variable<String>(errorMessage.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
     }
     return map;
   }
@@ -5140,12 +5558,22 @@ class SyncQueueTableCompanion extends UpdateCompanion<SyncQueueTableData> {
   String toString() {
     return (StringBuffer('SyncQueueTableCompanion(')
           ..write('id: $id, ')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('operation: $operation, ')
+          ..write('priority: $priority, ')
+          ..write('dependencyEntityType: $dependencyEntityType, ')
+          ..write('dependencyEntityId: $dependencyEntityId, ')
           ..write('eventId: $eventId, ')
           ..write('matchId: $matchId, ')
           ..write('payloadJson: $payloadJson, ')
           ..write('attempts: $attempts, ')
+          ..write('nextRetryAt: $nextRetryAt, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
           ..write('status: $status, ')
-          ..write('errorMessage: $errorMessage')
+          ..write('errorMessage: $errorMessage, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
   }
@@ -9011,22 +9439,42 @@ typedef $$DeliveriesTableTableProcessedTableManager = ProcessedTableManager<
 typedef $$SyncQueueTableTableCreateCompanionBuilder = SyncQueueTableCompanion
     Function({
   Value<int> id,
-  required String eventId,
-  required String matchId,
-  required String payloadJson,
+  Value<String> entityType,
+  Value<String> entityId,
+  Value<String> operation,
+  Value<int> priority,
+  Value<String?> dependencyEntityType,
+  Value<String?> dependencyEntityId,
+  Value<String?> eventId,
+  Value<String> matchId,
+  Value<String> payloadJson,
   Value<int> attempts,
+  Value<int?> nextRetryAt,
+  Value<int?> lastAttemptAt,
   Value<String> status,
   Value<String?> errorMessage,
+  Value<int> createdAt,
+  Value<int> updatedAt,
 });
 typedef $$SyncQueueTableTableUpdateCompanionBuilder = SyncQueueTableCompanion
     Function({
   Value<int> id,
-  Value<String> eventId,
+  Value<String> entityType,
+  Value<String> entityId,
+  Value<String> operation,
+  Value<int> priority,
+  Value<String?> dependencyEntityType,
+  Value<String?> dependencyEntityId,
+  Value<String?> eventId,
   Value<String> matchId,
   Value<String> payloadJson,
   Value<int> attempts,
+  Value<int?> nextRetryAt,
+  Value<int?> lastAttemptAt,
   Value<String> status,
   Value<String?> errorMessage,
+  Value<int> createdAt,
+  Value<int> updatedAt,
 });
 
 class $$SyncQueueTableTableFilterComposer
@@ -9041,6 +9489,26 @@ class $$SyncQueueTableTableFilterComposer
   ColumnFilters<int> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<String> get entityType => $composableBuilder(
+      column: $table.entityType, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get entityId => $composableBuilder(
+      column: $table.entityId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get operation => $composableBuilder(
+      column: $table.operation, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get priority => $composableBuilder(
+      column: $table.priority, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get dependencyEntityType => $composableBuilder(
+      column: $table.dependencyEntityType,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get dependencyEntityId => $composableBuilder(
+      column: $table.dependencyEntityId,
+      builder: (column) => ColumnFilters(column));
+
   ColumnFilters<String> get eventId => $composableBuilder(
       column: $table.eventId, builder: (column) => ColumnFilters(column));
 
@@ -9053,11 +9521,23 @@ class $$SyncQueueTableTableFilterComposer
   ColumnFilters<int> get attempts => $composableBuilder(
       column: $table.attempts, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<int> get nextRetryAt => $composableBuilder(
+      column: $table.nextRetryAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get lastAttemptAt => $composableBuilder(
+      column: $table.lastAttemptAt, builder: (column) => ColumnFilters(column));
+
   ColumnFilters<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get errorMessage => $composableBuilder(
       column: $table.errorMessage, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
 }
 
 class $$SyncQueueTableTableOrderingComposer
@@ -9072,6 +9552,26 @@ class $$SyncQueueTableTableOrderingComposer
   ColumnOrderings<int> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get entityType => $composableBuilder(
+      column: $table.entityType, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get entityId => $composableBuilder(
+      column: $table.entityId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get operation => $composableBuilder(
+      column: $table.operation, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get priority => $composableBuilder(
+      column: $table.priority, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get dependencyEntityType => $composableBuilder(
+      column: $table.dependencyEntityType,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get dependencyEntityId => $composableBuilder(
+      column: $table.dependencyEntityId,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get eventId => $composableBuilder(
       column: $table.eventId, builder: (column) => ColumnOrderings(column));
 
@@ -9084,12 +9584,25 @@ class $$SyncQueueTableTableOrderingComposer
   ColumnOrderings<int> get attempts => $composableBuilder(
       column: $table.attempts, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get nextRetryAt => $composableBuilder(
+      column: $table.nextRetryAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get lastAttemptAt => $composableBuilder(
+      column: $table.lastAttemptAt,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<String> get errorMessage => $composableBuilder(
       column: $table.errorMessage,
       builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
 }
 
 class $$SyncQueueTableTableAnnotationComposer
@@ -9104,6 +9617,24 @@ class $$SyncQueueTableTableAnnotationComposer
   GeneratedColumn<int> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
+  GeneratedColumn<String> get entityType => $composableBuilder(
+      column: $table.entityType, builder: (column) => column);
+
+  GeneratedColumn<String> get entityId =>
+      $composableBuilder(column: $table.entityId, builder: (column) => column);
+
+  GeneratedColumn<String> get operation =>
+      $composableBuilder(column: $table.operation, builder: (column) => column);
+
+  GeneratedColumn<int> get priority =>
+      $composableBuilder(column: $table.priority, builder: (column) => column);
+
+  GeneratedColumn<String> get dependencyEntityType => $composableBuilder(
+      column: $table.dependencyEntityType, builder: (column) => column);
+
+  GeneratedColumn<String> get dependencyEntityId => $composableBuilder(
+      column: $table.dependencyEntityId, builder: (column) => column);
+
   GeneratedColumn<String> get eventId =>
       $composableBuilder(column: $table.eventId, builder: (column) => column);
 
@@ -9116,11 +9647,23 @@ class $$SyncQueueTableTableAnnotationComposer
   GeneratedColumn<int> get attempts =>
       $composableBuilder(column: $table.attempts, builder: (column) => column);
 
+  GeneratedColumn<int> get nextRetryAt => $composableBuilder(
+      column: $table.nextRetryAt, builder: (column) => column);
+
+  GeneratedColumn<int> get lastAttemptAt => $composableBuilder(
+      column: $table.lastAttemptAt, builder: (column) => column);
+
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
 
   GeneratedColumn<String> get errorMessage => $composableBuilder(
       column: $table.errorMessage, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 }
 
 class $$SyncQueueTableTableTableManager extends RootTableManager<
@@ -9151,39 +9694,79 @@ class $$SyncQueueTableTableTableManager extends RootTableManager<
               $$SyncQueueTableTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback: ({
             Value<int> id = const Value.absent(),
-            Value<String> eventId = const Value.absent(),
+            Value<String> entityType = const Value.absent(),
+            Value<String> entityId = const Value.absent(),
+            Value<String> operation = const Value.absent(),
+            Value<int> priority = const Value.absent(),
+            Value<String?> dependencyEntityType = const Value.absent(),
+            Value<String?> dependencyEntityId = const Value.absent(),
+            Value<String?> eventId = const Value.absent(),
             Value<String> matchId = const Value.absent(),
             Value<String> payloadJson = const Value.absent(),
             Value<int> attempts = const Value.absent(),
+            Value<int?> nextRetryAt = const Value.absent(),
+            Value<int?> lastAttemptAt = const Value.absent(),
             Value<String> status = const Value.absent(),
             Value<String?> errorMessage = const Value.absent(),
+            Value<int> createdAt = const Value.absent(),
+            Value<int> updatedAt = const Value.absent(),
           }) =>
               SyncQueueTableCompanion(
             id: id,
+            entityType: entityType,
+            entityId: entityId,
+            operation: operation,
+            priority: priority,
+            dependencyEntityType: dependencyEntityType,
+            dependencyEntityId: dependencyEntityId,
             eventId: eventId,
             matchId: matchId,
             payloadJson: payloadJson,
             attempts: attempts,
+            nextRetryAt: nextRetryAt,
+            lastAttemptAt: lastAttemptAt,
             status: status,
             errorMessage: errorMessage,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
-            required String eventId,
-            required String matchId,
-            required String payloadJson,
+            Value<String> entityType = const Value.absent(),
+            Value<String> entityId = const Value.absent(),
+            Value<String> operation = const Value.absent(),
+            Value<int> priority = const Value.absent(),
+            Value<String?> dependencyEntityType = const Value.absent(),
+            Value<String?> dependencyEntityId = const Value.absent(),
+            Value<String?> eventId = const Value.absent(),
+            Value<String> matchId = const Value.absent(),
+            Value<String> payloadJson = const Value.absent(),
             Value<int> attempts = const Value.absent(),
+            Value<int?> nextRetryAt = const Value.absent(),
+            Value<int?> lastAttemptAt = const Value.absent(),
             Value<String> status = const Value.absent(),
             Value<String?> errorMessage = const Value.absent(),
+            Value<int> createdAt = const Value.absent(),
+            Value<int> updatedAt = const Value.absent(),
           }) =>
               SyncQueueTableCompanion.insert(
             id: id,
+            entityType: entityType,
+            entityId: entityId,
+            operation: operation,
+            priority: priority,
+            dependencyEntityType: dependencyEntityType,
+            dependencyEntityId: dependencyEntityId,
             eventId: eventId,
             matchId: matchId,
             payloadJson: payloadJson,
             attempts: attempts,
+            nextRetryAt: nextRetryAt,
+            lastAttemptAt: lastAttemptAt,
             status: status,
             errorMessage: errorMessage,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))

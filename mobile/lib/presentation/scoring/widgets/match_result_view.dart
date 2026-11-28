@@ -125,11 +125,11 @@ class MatchResultView extends ConsumerWidget {
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: const BoxDecoration(
-                        color: Color(0xFFE8F5E9),
+                        color: AppColors.primaryTint,
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.monetization_on_rounded,
-                          color: Color(0xFF0F5132), size: 24),
+                          color: AppColors.primaryDark, size: 24),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -141,7 +141,7 @@ class MatchResultView extends ConsumerWidget {
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w900,
-                              color: Color(0xFF0F5132),
+                              color: AppColors.primaryDark,
                               letterSpacing: 1.0,
                             ),
                           ),
@@ -422,7 +422,7 @@ class _VictoryHeroBannerState extends State<VictoryHeroBanner>
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(26),
           gradient: const LinearGradient(
-            colors: [Color(0xFF063D2E), Color(0xFF0B6E4F)],
+            colors: [AppColors.heroInk, AppColors.primaryDark],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -483,7 +483,7 @@ class _VictoryHeroBannerState extends State<VictoryHeroBanner>
               textAlign: TextAlign.center,
               style: TextStyle(
                 color:
-                    _isTie ? const Color(0xFFE8F4FF) : const Color(0xFFFFD66B),
+                    _isTie ? const Color(0xFFE8EDF1) : const Color(0xFFD9E1E9),
                 fontSize: winner == null ? 17 : 15,
                 fontWeight: FontWeight.w900,
                 letterSpacing: winner == null ? .2 : 1.1,
@@ -515,7 +515,7 @@ class _ResultBadge extends StatelessWidget {
           children: [
             Icon(
               isTie ? Icons.balance_rounded : Icons.emoji_events_rounded,
-              color: isTie ? const Color(0xFFDCEEFF) : const Color(0xFFFFD66B),
+              color: isTie ? const Color(0xFFE8EDF1) : const Color(0xFFD9E1E9),
               size: 16,
             ),
             const SizedBox(width: 6),
@@ -544,14 +544,14 @@ class _GoldTrophyIllustration extends StatelessWidget {
         decoration: const BoxDecoration(
           shape: BoxShape.circle,
           gradient: RadialGradient(
-            colors: [Color(0x66FFD66B), Color(0x11FFD66B), Colors.transparent],
+            colors: [Color(0x66D9E1E9), Color(0x11D9E1E9), Colors.transparent],
             stops: [0, .62, 1],
           ),
         ),
         child: ShaderMask(
           blendMode: BlendMode.srcIn,
           shaderCallback: (bounds) => const LinearGradient(
-            colors: [Color(0xFFFFF3B0), Color(0xFFFFC337), Color(0xFFCE8500)],
+            colors: [Color(0xFFDAE0E6), Color(0xFF899CAC), Color(0xFF536D85)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ).createShader(bounds),
@@ -577,7 +577,7 @@ class _TieIllustration extends StatelessWidget {
         child: const Icon(
           Icons.balance_rounded,
           size: 72,
-          color: Color(0xFFDCEEFF),
+          color: Color(0xFFE8EDF1),
         ),
       );
 }
@@ -620,8 +620,8 @@ class _CelebrationPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final opacity = progress.clamp(0, 1).toDouble();
     final colors = isTie
-        ? const [Color(0xFFDCEEFF), Color(0xFF8CC8FF)]
-        : const [Color(0xFFFFD66B), Color(0xFFFFF2B2)];
+        ? const [Color(0xFFE8EDF1), Color(0xFFB7C7D5)]
+        : const [Color(0xFFD9E1E9), Color(0xFFEFF2F4)];
     for (var index = 0; index < _particles.length; index++) {
       final particle = _particles[index];
       final center = Offset(

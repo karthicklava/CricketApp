@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -209,13 +210,23 @@ class MatchAwardsTable extends Table {
 
 class SyncQueueTable extends Table {
   IntColumn get id => integer().autoIncrement()();
-  TextColumn get eventId => text().unique()();
-  TextColumn get matchId => text()();
-  TextColumn get payloadJson => text()();
+  TextColumn get entityType => text().withDefault(const Constant('delivery'))(); // profile, player, team, team_player, match, delivery
+  TextColumn get entityId => text().withDefault(const Constant(''))();
+  TextColumn get operation => text().withDefault(const Constant('create'))(); // create, update, delete
+  IntColumn get priority => integer().withDefault(const Constant(8))(); // 1..8
+  TextColumn get dependencyEntityType => text().nullable()();
+  TextColumn get dependencyEntityId => text().nullable()();
+  TextColumn get eventId => text().nullable()();
+  TextColumn get matchId => text().withDefault(const Constant(''))();
+  TextColumn get payloadJson => text().withDefault(const Constant('{}'))();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
+  IntColumn get nextRetryAt => integer().nullable()();
+  IntColumn get lastAttemptAt => integer().nullable()();
   TextColumn get status => text().withDefault(
-      const Constant('pending'))(); // pending, syncing, synced, failed
+      const Constant('pending'))(); // pending, syncing, retry_pending, blocked, synced, permanent_failure
   TextColumn get errorMessage => text().nullable()();
+  IntColumn get createdAt => integer().withDefault(const Constant(0))();
+  IntColumn get updatedAt => integer().withDefault(const Constant(0))();
 }
 
 @DriftDatabase(tables: [
@@ -234,7 +245,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 18;
+  int get schemaVersion => 19;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -433,6 +444,27 @@ class AppDatabase extends _$AppDatabase {
           if (from < 18) {
             await safeAddColumn(matchesTable, matchesTable.updatedAt);
           }
+          if (from < 19) {
+            // These fields existed in the logical queue model but were not
+            // guaranteed on older installed SQLite databases. They make the
+            // queue durable enough to resume delivery tombstones safely.
+            await safeCreateTable(syncQueueTable);
+            await safeAddColumn(syncQueueTable, syncQueueTable.entityType);
+            await safeAddColumn(syncQueueTable, syncQueueTable.entityId);
+            await safeAddColumn(syncQueueTable, syncQueueTable.operation);
+            await safeAddColumn(syncQueueTable, syncQueueTable.priority);
+            await safeAddColumn(
+                syncQueueTable, syncQueueTable.dependencyEntityType);
+            await safeAddColumn(
+                syncQueueTable, syncQueueTable.dependencyEntityId);
+            await safeAddColumn(syncQueueTable, syncQueueTable.attempts);
+            await safeAddColumn(syncQueueTable, syncQueueTable.nextRetryAt);
+            await safeAddColumn(syncQueueTable, syncQueueTable.lastAttemptAt);
+            await safeAddColumn(syncQueueTable, syncQueueTable.status);
+            await safeAddColumn(syncQueueTable, syncQueueTable.errorMessage);
+            await safeAddColumn(syncQueueTable, syncQueueTable.createdAt);
+            await safeAddColumn(syncQueueTable, syncQueueTable.updatedAt);
+          }
         },
       );
 
@@ -469,6 +501,9 @@ class AppDatabase extends _$AppDatabase {
 
   Future<int> createPlayer(PlayersTableCompanion player) =>
       into(playersTable).insert(player);
+
+  Future<PlayersTableData?> getPlayerById(String id) =>
+      (select(playersTable)..where((p) => p.id.equals(id))).getSingleOrNull();
 
   Future<bool> updatePlayer(PlayersTableCompanion player) =>
       update(playersTable).replace(player);
@@ -586,7 +621,7 @@ class AppDatabase extends _$AppDatabase {
     return transaction(() async {
       final status = match.status.present ? match.status.value : 'draft';
       final matchId = match.id.present ? match.id.value : null;
-      if (_activeStatusValues.contains(status)) {
+      if (isActiveMatchStatus(status)) {
         final active = await (select(matchesTable)
               ..where((row) =>
                   _isActiveMatch(row) &
@@ -604,6 +639,9 @@ class AppDatabase extends _$AppDatabase {
       return into(matchesTable).insertOnConflictUpdate(match);
     });
   }
+
+  static bool isActiveMatchStatus(String status) =>
+      _activeStatusValues.contains(status);
 
   static const Set<String> _activeStatusValues = {
     'setupCompleted',
@@ -633,6 +671,8 @@ class AppDatabase extends _$AppDatabase {
 
   Future<List<MatchesTableData>> getAllMatches() => select(matchesTable).get();
 
+  Stream<List<MatchesTableData>> watchAllMatches() => select(matchesTable).watch();
+
   Future<MatchesTableData?> getActiveMatch({String? excludingMatchId}) =>
       (select(matchesTable)
             ..where((m) =>
@@ -648,7 +688,7 @@ class AppDatabase extends _$AppDatabase {
       await getActiveMatch(excludingMatchId: excludingMatchId) != null;
 
   Future<void> _ensureCanSetMatchStatus(String matchId, String status) async {
-    if (!_activeStatusValues.contains(status)) return;
+    if (!isActiveMatchStatus(status)) return;
     if (await hasActiveMatch(excludingMatchId: matchId)) {
       throw StateError(
         'Only one match can be active at a time. Finish the current match before starting another.',
@@ -716,8 +756,11 @@ class AppDatabase extends _$AppDatabase {
           .write(terminalFields.copyWith(stateJson: Value(stateJson)));
       await into(scoringAuditTable)
           .insert(audit, mode: InsertMode.insertOrIgnore);
-      await into(syncQueueTable)
-          .insert(syncItem, mode: InsertMode.insertOrIgnore);
+      final queued = await (select(syncQueueTable)
+            ..where((item) => item.eventId.equals(syncItem.eventId.value!))
+            ..limit(1))
+          .getSingleOrNull();
+      if (queued == null) await into(syncQueueTable).insert(syncItem);
     });
   }
 
@@ -773,14 +816,66 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  Future<void> undoDeliveryTransaction(String eventId) async {
+  /// Removes the local ledger row and atomically supersedes its durable upload
+  /// with a tombstone.  A tombstone is retained even when the create has not
+  /// yet been acknowledged: an in-flight HTTP request may still succeed.
+  Future<void> undoDeliveryTransaction({
+    required String eventId,
+    required String matchId,
+    required String tombstonePayloadJson,
+    String? matchStatus,
+    String? stateJson,
+  }) async {
     await transaction(() async {
-      await (delete(syncQueueTable)
-            ..where((item) => item.eventId.equals(eventId)))
-          .go();
+      final existing = await (select(syncQueueTable)
+            ..where((item) =>
+                item.entityType.equals('delivery') &
+                (item.entityId.equals(eventId) | item.eventId.equals(eventId)) &
+                item.matchId.equals(matchId) &
+                item.status.equals('synced').not())
+            ..orderBy([(item) => OrderingTerm.desc(item.id)])
+            ..limit(1))
+          .getSingleOrNull();
+
+      // Previous clients could start an upload without recording that claim
+      // in SQLite. Even a pending legacy create can require a tombstone.
+      if (existing != null) {
+        await (update(syncQueueTable)..where((item) => item.id.equals(existing.id))).write(
+          SyncQueueTableCompanion(
+            entityId: Value(eventId),
+            operation: const Value('delete'),
+            payloadJson: Value(tombstonePayloadJson),
+            status: const Value('pending'),
+            attempts: const Value(0),
+            nextRetryAt: const Value(null),
+            errorMessage: const Value(null),
+            updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+          ),
+        );
+      } else {
+        await into(syncQueueTable).insert(SyncQueueTableCompanion.insert(
+          entityType: const Value('delivery'),
+          entityId: Value(eventId),
+          operation: const Value('delete'),
+          priority: const Value(8),
+          eventId: Value(eventId),
+          matchId: Value(matchId),
+          payloadJson: Value(tombstonePayloadJson),
+          status: const Value('pending'),
+          createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+          updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+        ));
+      }
       await (delete(deliveriesTable)
             ..where((delivery) => delivery.eventId.equals(eventId)))
           .go();
+      if (matchStatus != null && stateJson != null) {
+        await (update(matchesTable)..where((m) => m.id.equals(matchId)))
+            .write(MatchesTableCompanion(
+          status: Value(matchStatus),
+          stateJson: Value(stateJson),
+        ));
+      }
     });
   }
 
@@ -885,10 +980,173 @@ class AppDatabase extends _$AppDatabase {
             ..orderBy([(award) => OrderingTerm.asc(award.type)]))
           .get();
 
-  Future<List<SyncQueueTableData>> getPendingSyncItems() {
-    return (select(syncQueueTable)..where((t) => t.status.equals('pending')))
+  Future<List<PlayersTableData>> getAllPlayers() => select(playersTable).get();
+  Future<List<TeamMembersTableData>> getTeamMembers(String teamId) =>
+      (select(teamMembersTable)..where((t) => t.teamId.equals(teamId))).get();
+  Future<List<DeliveriesTableData>> getDeliveriesForMatch(String matchId) =>
+      (select(deliveriesTable)..where((d) => d.matchId.equals(matchId))).get();
+
+  Future<List<SyncQueueTableData>> getSyncQueueItemsForRecovery() {
+    return (select(syncQueueTable)
+          ..where((t) =>
+              t.status.equals('pending') |
+              t.status.equals('retry_pending') |
+              t.status.equals('syncing') |
+              t.status.equals('permanent_failure') |
+              t.status.equals('blocked'))
+          ..orderBy([(t) => OrderingTerm.asc(t.priority), (t) => OrderingTerm.asc(t.createdAt)]))
         .get();
   }
+
+  static Map<String, dynamic> manualMatchEndPayload(
+    Map<String, dynamic> snapshot,
+  ) {
+    final events = (snapshot['events'] as List).cast<Map<String, dynamic>>()
+        .where((event) => event['isReversed'] != true).toList()
+      ..sort((a, b) =>
+          (a['eventSequence'] as int).compareTo(b['eventSequence'] as int));
+    return {
+      'match_id': snapshot['matchId'],
+      'status': snapshot['status'],
+      'ended_at': DateTime.fromMillisecondsSinceEpoch(
+        snapshot['endedAt'] as int,
+        isUtc: true,
+      ).toIso8601String(),
+      'end_reason_code': snapshot['endReasonCode'],
+      'end_reason_text': snapshot['endReasonText'],
+      'end_note': snapshot['endNote'],
+      'winner_team_id': (snapshot['result'] as Map?)?['winnerTeamId'],
+      'loser_team_id': snapshot['loserTeamId'],
+      'result_type': snapshot['resultType'],
+      'result_text': snapshot['manualResultText'],
+      'delivery_ids': events.map((event) => event['eventId']).toList(),
+    };
+  }
+
+  /// Upgrades the rejected audit entry only when the saved snapshot agrees.
+  Future<int> recoverLegacyManualMatchEnds() => transaction(() async {
+        final candidates = await (select(syncQueueTable)
+              ..where((q) =>
+                  q.entityType.equals('delivery') &
+                  q.eventId.like('manual_end_%') &
+                  q.status.equals('synced').not()))
+            .get();
+        var recovered = 0;
+        for (final item in candidates) {
+          final match = await getMatchById(item.matchId);
+          final endedAt = match?.endedAt;
+          if (match == null || !match.endedManually || endedAt == null ||
+              item.eventId != 'manual_end_${match.id}_$endedAt') continue;
+          try {
+            final audit = jsonDecode(item.payloadJson);
+            final snapshot = jsonDecode(match.stateJson ?? '');
+            if (audit is! Map || audit['type'] != 'MATCH_ENDED_MANUALLY' ||
+                audit['eventId'] != item.eventId || audit['endedAt'] != endedAt ||
+                audit['matchId'] != match.id ||
+                snapshot is! Map<String, dynamic> ||
+                snapshot['matchId'] != match.id || snapshot['endedAt'] != endedAt ||
+                snapshot['status'] != match.status) continue;
+            final payload = manualMatchEndPayload(snapshot);
+            recovered += await (update(syncQueueTable)
+                  ..where((row) => row.id.equals(item.id)))
+                .write(SyncQueueTableCompanion(
+                  entityType: const Value('match_end'),
+                  entityId: Value(item.eventId!),
+                  priority: const Value(9),
+                  dependencyEntityType: const Value('match'),
+                  dependencyEntityId: Value(match.id),
+                  payloadJson: Value(jsonEncode(payload)),
+                  status: const Value('pending'),
+                  errorMessage: const Value(null),
+                  attempts: const Value(0),
+                  nextRetryAt: const Value(null),
+                ));
+          } on FormatException {
+            continue;
+          } on TypeError {
+            continue;
+          }
+        }
+        return recovered;
+      });
+
+  /// Called only after the server confirms the delivery migration is installed.
+  Future<int> requeueLegacyDeliveryConflicts() => transaction(() async {
+        final failed = await (select(syncQueueTable)
+              ..where((q) =>
+                  q.entityType.equals('delivery') &
+                  q.operation.equals('create') &
+                  q.status.isIn(['permanent_failure', 'retry_pending'])))
+            .get();
+        var recovered = 0;
+        for (final item in failed) {
+          final error = item.errorMessage?.toLowerCase() ?? '';
+          final oldKey = RegExp(
+            r'innings_id\s*,\s*over_number\s*,\s*ball_number|innings_id_over_number_ball_number|\buq_delivery_position\b',
+          );
+          if (!error.contains('23505') || !oldKey.hasMatch(error)) continue;
+          final eventId = item.entityId.isEmpty ? item.eventId : item.entityId;
+          if (eventId == null) continue;
+          final event = await (select(deliveriesTable)
+                ..where((d) => d.eventId.equals(eventId) &
+                    d.matchId.equals(item.matchId)))
+              .getSingleOrNull();
+          if (event == null || event.sequenceInOver <= 0) continue;
+
+          Object? payload;
+          try {
+            payload = jsonDecode(item.payloadJson);
+          } on FormatException {
+            continue;
+          }
+          if (payload is! Map ||
+              payload['id'] != event.eventId ||
+              payload['match_id'] != event.matchId ||
+              payload['over_number'] != event.overNumber ||
+              payload['event_sequence'] != event.eventSequence ||
+              payload['sequence_in_over'] != event.sequenceInOver) {
+            continue;
+          }
+          recovered += await updateDurableSyncItem(
+            item.id,
+            operation: item.operation,
+            payloadJson: item.payloadJson,
+            status: 'retry_pending',
+            attempts: 0,
+          );
+        }
+        return recovered;
+      });
+
+  // Legacy callers use this to display newly pending local work.
+  Future<List<SyncQueueTableData>> getPendingSyncItems() =>
+      (select(syncQueueTable)..where((t) => t.status.equals('pending'))).get();
+
+  Future<int> updateDurableSyncItem(
+    int id, {
+    required String operation,
+    required String payloadJson,
+    required String status,
+    int? attempts,
+    int? nextRetryAt,
+    int? lastAttemptAt,
+    String? error,
+  }) =>
+      (update(syncQueueTable)
+            ..where((t) =>
+                t.id.equals(id) &
+                t.operation.equals(operation) &
+                t.payloadJson.equals(payloadJson)))
+          .write(
+        SyncQueueTableCompanion(
+          status: Value(status),
+          attempts: attempts == null ? const Value.absent() : Value(attempts),
+          nextRetryAt: Value(nextRetryAt),
+          lastAttemptAt: lastAttemptAt == null ? const Value.absent() : Value(lastAttemptAt),
+          errorMessage: Value(error),
+          updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+        ),
+      );
 
   Future<void> updateSyncItemStatus(int id, String status, {String? error}) {
     return (update(syncQueueTable)..where((t) => t.id.equals(id))).write(
@@ -897,6 +1155,20 @@ class AppDatabase extends _$AppDatabase {
         errorMessage: Value(error),
       ),
     );
+  }
+
+  /// Clears all local SQLite data on sign out to ensure mode and identity isolation.
+  Future<void> clearAllData() async {
+    await transaction(() async {
+      await delete(syncQueueTable).go();
+      await delete(scoringAuditTable).go();
+      await delete(deliveriesTable).go();
+      await delete(matchAwardsTable).go();
+      await delete(matchesTable).go();
+      await delete(teamMembersTable).go();
+      await delete(teamsTable).go();
+      await delete(playersTable).go();
+    });
   }
 }
 

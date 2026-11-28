@@ -41,15 +41,13 @@ class _ScoringActionGridState extends State<ScoringActionGrid> {
     return SafeArea(
       top: false,
       child: Material(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        elevation: 3,
+        color: AppColors.surface,
+        elevation: 0,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final columns = constraints.maxWidth < 300 ? 3 : 4;
-              final cellWidth =
-                  (constraints.maxWidth - ((columns - 1) * 8)) / columns;
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -65,17 +63,17 @@ class _ScoringActionGridState extends State<ScoringActionGrid> {
                     physics: const NeverScrollableScrollPhysics(),
                     mainAxisSpacing: 6,
                     crossAxisSpacing: 6,
-                    childAspectRatio: cellWidth / 48,
+                    mainAxisExtent: AppCtaStyle.height,
                     children: [
                       for (final runs in const [0, 1, 2, 3, 4, 5, 6])
                         _ActionButton(
                           label: '$runs',
                           semanticLabel: 'Record $runs runs',
                           background: runs == 4 || runs == 6
-                              ? AppColors.primaryLight
-                              : Colors.grey.shade200,
+                              ? AppColors.primaryTint
+                              : AppColors.surface,
                           foreground: runs == 4 || runs == 6
-                              ? Colors.white
+                              ? AppColors.primaryDark
                               : AppColors.textPrimary,
                           onPressed: () =>
                               _debounced(() => widget.onRunPressed(runs)),
@@ -111,7 +109,7 @@ class _ScoringActionGridState extends State<ScoringActionGrid> {
                     children: [
                       Expanded(
                         child: SizedBox(
-                          height: 48,
+                          height: AppCtaStyle.height,
                           child: OutlinedButton.icon(
                             onPressed: () => _debounced(widget.onUndoPressed),
                             icon: const Icon(Icons.undo, size: 20),
@@ -122,7 +120,7 @@ class _ScoringActionGridState extends State<ScoringActionGrid> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: SizedBox(
-                          height: 48,
+                          height: AppCtaStyle.height,
                           child: OutlinedButton.icon(
                             onPressed: widget.onMorePressed,
                             icon: const Icon(Icons.more_horiz, size: 20),
@@ -146,8 +144,8 @@ class _ScoringActionGridState extends State<ScoringActionGrid> {
       child: _ActionButton(
         label: label,
         semanticLabel: 'Record $semanticLabel',
-        background: Colors.orange.shade100,
-        foreground: Colors.orange.shade900,
+        background: AppColors.background,
+        foreground: AppColors.textPrimary,
         onPressed: () => _debounced(() => widget.onExtrasPressed(type)),
       ),
     );

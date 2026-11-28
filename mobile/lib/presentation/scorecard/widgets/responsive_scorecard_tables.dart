@@ -111,7 +111,7 @@ class ScorecardHeaderRow extends StatelessWidget {
       key: ValueKey('${type.name}-scorecard-header'),
       constraints: const BoxConstraints(minHeight: 42),
       padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: 8),
-      color: const Color(0xFFF1F5F3),
+      color: AppColors.background,
       child: Row(
         children: [
           for (var index = 0; index < labels.length; index++)
@@ -157,7 +157,7 @@ class BattingScorecardRow extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 64),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: Color(0xFFE4E9E7))),
+            border: Border(bottom: BorderSide(color: AppColors.outline)),
           ),
           child: Row(children: [
             Expanded(
@@ -211,7 +211,7 @@ class BowlingScorecardRow extends StatelessWidget {
           padding:
               EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: 9),
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: Color(0xFFE4E9E7))),
+            border: Border(bottom: BorderSide(color: AppColors.outline)),
           ),
           child: Row(children: [
             Expanded(

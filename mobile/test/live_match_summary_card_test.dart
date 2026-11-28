@@ -1,3 +1,4 @@
+import 'package:cricket_scorer/core/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cricket_scorer/presentation/common/widgets/live_match_header.dart';
@@ -48,7 +49,7 @@ void main() {
       find.byKey(const ValueKey('live-match-status-badge')),
     );
     final decoration = badge.decoration! as BoxDecoration;
-    expect(decoration.color, const Color(0xFFE53935));
+    expect(decoration.color, AppColors.wicketRed);
     final rowRight = tester
         .getTopRight(find.byKey(const ValueKey('live-summary-header-row')))
         .dx;

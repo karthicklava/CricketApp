@@ -104,9 +104,17 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final teamColor = widget.team.color != null
-        ? Color(int.parse(widget.team.color!.replaceFirst('#', '0xFF')))
-        : AppColors.primary;
+    final storedColor = int.tryParse(
+      widget.team.color?.replaceFirst('#', '') ?? '',
+      radix: 16,
+    );
+    final teamColor = storedColor == null
+        ? AppColors.primary
+        : Color(storedColor | 0xFF000000);
+    final badgeText =
+        ThemeData.estimateBrightnessForColor(teamColor) == Brightness.dark
+            ? Colors.white
+            : AppColors.textPrimary;
 
     final captain = _players.firstWhere((p) => p.isCaptain,
         orElse: () => PlayersTableData(
@@ -149,96 +157,93 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Team Header Card
                   AppCard(
-                    color: teamColor,
-                    padding: const EdgeInsets.all(20),
+                    elevated: false,
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        CircleAvatar(
-                          radius: 36,
-                          backgroundColor: Colors.white,
-                          child: Text(
-                            widget.team.shortName,
-                            style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: teamColor),
-                          ),
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 25,
+                              backgroundColor: teamColor,
+                              foregroundColor: badgeText,
+                              child: Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: FittedBox(
+                                    child: Text(widget.team.shortName,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w800))),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(widget.team.name,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge),
+                                  if (widget.team.city?.trim().isNotEmpty ==
+                                      true)
+                                    Text(widget.team.city!,
+                                        style: const TextStyle(
+                                            color: AppColors.textSecondary)),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 12),
-                        Text(widget.team.name,
-                            style: const TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white)),
-                        if (widget.team.city != null &&
-                            widget.team.city!.isNotEmpty)
-                          Text(widget.team.city!,
-                              style: const TextStyle(color: Colors.white70)),
-                        const SizedBox(height: 16),
+                        const Divider(height: 1),
+                        const SizedBox(height: 12),
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Column(
-                              children: [
-                                const Text('Captain',
-                                    style: TextStyle(
-                                        color: Colors.white70, fontSize: 12)),
-                                Text(captain.name,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                            Column(
-                              children: [
-                                const Text('Wicketkeeper',
-                                    style: TextStyle(
-                                        color: Colors.white70, fontSize: 12)),
-                                Text(keeper.name,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                            Column(
-                              children: [
-                                const Text('Players',
-                                    style: TextStyle(
-                                        color: Colors.white70, fontSize: 12)),
-                                Text('${_players.length}',
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold)),
-                              ],
-                            ),
+                            for (final (label, value) in [
+                              ('Captain', captain.name),
+                              ('Wicketkeeper', keeper.name),
+                              ('Players', _players.length.toString()),
+                            ])
+                              Expanded(
+                                  child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(label,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium
+                                          ?.copyWith(
+                                            color: AppColors.textSecondary,
+                                          )),
+                                  const SizedBox(height: 2),
+                                  Text(value,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                ],
+                              )),
                           ],
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-
-                  // Actions
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
-                        child: ElevatedButton.icon(
-                          icon: const Icon(Icons.person_add),
-                          label: const Text('ADD PLAYERS'),
+                        child: PrimaryButton(
+                          icon: Icons.person_add_outlined,
+                          label: 'Add Players',
                           onPressed: () => context
                               .push('/teams/add-players/${widget.team.id}'),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.accent,
-                              foregroundColor: Colors.white),
-                          icon: const Icon(Icons.sports_cricket),
-                          label: const Text('CREATE MATCH'),
+                        child: SecondaryButton(
+                          icon: Icons.sports_cricket_outlined,
+                          label: 'Create Match',
                           onPressed: () => context.push(
                               '/matches/create?preselectTeamId=${widget.team.id}'),
                         ),
@@ -270,10 +275,10 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
                             return Card(
                               child: ListTile(
                                 leading: CircleAvatar(
-                                  backgroundColor: AppColors.primaryLight,
+                                  backgroundColor: AppColors.primaryTint,
                                   child: Text(p.jerseyNumber ?? '${idx + 1}',
-                                      style:
-                                          const TextStyle(color: Colors.white)),
+                                      style: const TextStyle(
+                                          color: AppColors.primaryDark)),
                                 ),
                                 title: Text(
                                   '${p.name} ${p.isCaptain ? "(C)" : ""} ${p.isWicketKeeper ? "(WK)" : ""}',
@@ -289,7 +294,7 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
                                 trailing: IconButton(
                                   tooltip: 'Remove ${p.name} from team',
                                   icon: const Icon(Icons.person_remove,
-                                      color: Colors.red),
+                                      color: AppColors.wicketRed),
                                   onPressed: () => _removeFromTeam(p),
                                 ),
                               ),

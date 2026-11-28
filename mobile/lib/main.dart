@@ -1,11 +1,14 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'core/theme.dart';
+import 'core/config/feature_flags.dart';
 import 'core/navigation/match_destination.dart';
 import 'core/services/launcher_icon_service.dart';
+import 'data/cloud/repositories/cloud_identity_repository.dart';
 import 'data/local/database.dart';
 import 'data/repositories/team_repository.dart';
 import 'data/repositories/match_repository.dart';
@@ -32,11 +35,28 @@ import 'presentation/profile/personalization_screen.dart';
 import 'presentation/profile/profile_screen.dart';
 import 'presentation/profile/launcher_icon_screen.dart';
 import 'presentation/profile/profile_notifier.dart';
+import 'presentation/notifications/notifications_screen.dart';
+import 'presentation/profile/notification_preferences_screen.dart';
+import 'presentation/common/widgets/notification_badge_icon.dart';
+import 'core/services/push_notification_service.dart';
+import 'data/cloud/repositories/notification_repository.dart';
 import 'presentation/common/widgets/cricket_badge_widget.dart';
 import 'presentation/common/widgets/brand_logo.dart';
 import 'presentation/common/widgets/live_match_header.dart';
 import 'presentation/common/widgets/sports_ui.dart';
 import 'presentation/splash/turf_score_splash_screen.dart';
+
+import 'core/auth/auth_state.dart';
+import 'core/auth/auth_notifier.dart';
+import 'core/services/supabase_service.dart';
+import 'core/services/analytics_service.dart';
+import 'presentation/auth/phone_login_screen.dart';
+import 'presentation/auth/otp_verification_screen.dart';
+import 'presentation/auth/profile_setup_screen.dart';
+import 'presentation/profile/my_statistics_screen.dart';
+import 'data/stats/player_stats_calculator.dart';
+import 'data/sync/guest_backup_service.dart';
+import 'data/sync/cloud_restore_service.dart';
 
 // Global Providers
 final databaseProvider = Provider((ref) => AppDatabase());
@@ -45,7 +65,28 @@ final sharedPrefsProvider =
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  debugPrint('[TurfScore][APP_START] Application process started.');
   final prefs = await SharedPreferences.getInstance();
+
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    debugPrint('[TurfScore:Main] Firebase initialization warning: $e');
+  }
+
+  // Asynchronously initialize Supabase client
+  await SupabaseService.initialize();
+
+  // Asynchronously initialize Push Notification Service
+  try {
+    final pushService = PushNotificationService(
+      repo: NotificationRepository(),
+      preferences: prefs,
+    );
+    await pushService.initialize();
+  } catch (e) {
+    debugPrint('[TurfScore:Main] Push notification initialization warning: $e');
+  }
 
   runApp(
     ProviderScope(
@@ -60,15 +101,33 @@ void main() async {
   });
 }
 
+class RouterNotifier extends ChangeNotifier {
+  final Ref _ref;
+
+  RouterNotifier(this._ref) {
+    _ref.listen<AuthState>(
+      authNotifierProvider,
+      (_, __) => notifyListeners(),
+    );
+    _ref.listen<FeatureFlags>(
+      featureFlagsProvider,
+      (_, __) => notifyListeners(),
+    );
+  }
+}
+
+final routerListenableProvider = Provider((ref) => RouterNotifier(ref));
+
 class CricketApp extends ConsumerWidget {
   const CricketApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(routerProvider);
     return MaterialApp.router(
       title: 'TurfScore',
       theme: AppTheme.lightTheme,
-      routerConfig: _router(ref),
+      routerConfig: router,
       debugShowCheckedModeBanner: false,
       builder: (context, child) => TurfScoreStartupGate(
         child: child ?? const SizedBox.shrink(),
@@ -81,19 +140,66 @@ class CricketApp extends ConsumerWidget {
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
 
-GoRouter _router(WidgetRef ref) => GoRouter(
-      navigatorKey: _rootNavigatorKey,
-      initialLocation: '/',
-      routes: [
-        GoRoute(
-          path: '/welcome',
-          builder: (context, state) => const WelcomeScreen(),
-        ),
-        GoRoute(
-          path: '/demo-scoring',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) => const DemoScoringScreen(),
-        ),
+final routerProvider = Provider<GoRouter>((ref) {
+  final listenable = ref.watch(routerListenableProvider);
+
+  return GoRouter(
+    navigatorKey: _rootNavigatorKey,
+    initialLocation: '/',
+    refreshListenable: listenable,
+    redirect: (context, state) {
+      final authState = ref.read(authNotifierProvider);
+      final currentLoc = state.uri.toString();
+      final isAuthPage = currentLoc == '/welcome' ||
+          currentLoc.startsWith('/auth/phone') ||
+          currentLoc.startsWith('/auth/otp') ||
+          currentLoc.startsWith('/auth/profile-setup');
+
+      // While initializing, avoid pushing to /welcome to prevent login flash
+      if (authState.mode == AuthMode.initializing) {
+        return null;
+      }
+
+      if (authState.mode == AuthMode.unauthenticated && !isAuthPage) {
+        return '/welcome';
+      }
+      if (authState.isAuthenticated) {
+        final requiresSetup = authState.user?.requiresProfileSetup;
+        if (requiresSetup == true && currentLoc != '/auth/profile-setup') {
+          return '/auth/profile-setup';
+        }
+        if (requiresSetup == false && isAuthPage) return '/';
+      }
+      if (authState.mode != AuthMode.unauthenticated && currentLoc == '/welcome') {
+        return '/';
+      }
+      return null;
+    },
+    routes: [
+      GoRoute(
+        path: '/welcome',
+        builder: (context, state) => const WelcomeScreen(),
+      ),
+      GoRoute(
+        path: '/auth/phone',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const PhoneLoginScreen(),
+      ),
+      GoRoute(
+        path: '/auth/otp',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const OtpVerificationScreen(),
+      ),
+      GoRoute(
+        path: '/auth/profile-setup',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const ProfileSetupScreen(),
+      ),
+      GoRoute(
+        path: '/demo-scoring',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const DemoScoringScreen(),
+      ),
         ShellRoute(
           navigatorKey: _shellNavigatorKey,
           builder: (context, state, child) => MainScaffold(child: child),
@@ -321,10 +427,39 @@ GoRouter _router(WidgetRef ref) => GoRouter(
         GoRoute(
           path: '/profile/launcher-icon',
           parentNavigatorKey: _rootNavigatorKey,
+          redirect: (context, state) {
+            final enabled = ref.read(featureFlagsProvider).enableLauncherIconPreview;
+            if (!enabled) {
+              return '/profile';
+            }
+            return null;
+          },
           builder: (context, state) => const LauncherIconScreen(),
+        ),
+        GoRoute(
+          path: '/profile/stats',
+          parentNavigatorKey: _rootNavigatorKey,
+          builder: (context, state) {
+            AnalyticsService.logMyStatisticsViewed();
+            final stats = state.extra as PlayerCareerStats?;
+            return MyStatisticsScreen(
+              stats: stats,
+            );
+          },
+        ),
+        GoRoute(
+          path: '/notifications',
+          parentNavigatorKey: _rootNavigatorKey,
+          builder: (context, state) => const NotificationsScreen(),
+        ),
+        GoRoute(
+          path: '/profile/notifications/preferences',
+          parentNavigatorKey: _rootNavigatorKey,
+          builder: (context, state) => const NotificationPreferencesScreen(),
         ),
       ],
     );
+  });
 
 bool _isTerminalMatch(MatchState state) =>
     MatchDestinationResolver.isReadOnlyStatus(state.status);
@@ -337,12 +472,144 @@ Widget _terminalMatchScreen(MatchState state) {
   return CompletedMatchDetailsScreen(matchState: state);
 }
 
-class MainScaffold extends StatelessWidget {
+class MainScaffold extends ConsumerStatefulWidget {
   final Widget child;
   const MainScaffold({super.key, required this.child});
 
   @override
+  ConsumerState<MainScaffold> createState() => _MainScaffoldState();
+}
+
+class _MainScaffoldState extends ConsumerState<MainScaffold>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndStartSync();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkAndStartSync();
+  }
+
+  bool _syncingAccount = false;
+  bool _accountSyncRequested = false;
+
+  Future<void> _checkAndStartSync() async {
+    if (!mounted) return;
+    _accountSyncRequested = true;
+    if (_syncingAccount) return;
+    _syncingAccount = true;
+    try {
+      while (mounted && _accountSyncRequested) {
+        _accountSyncRequested = false;
+        await _syncAccount();
+      }
+    } finally {
+      _syncingAccount = false;
+    }
+  }
+
+  Future<void> _syncAccount() async {
+    final authState = ref.read(authNotifierProvider);
+    if (authState.mode == AuthMode.authenticated &&
+        authState.user != null &&
+        authState.user?.requiresProfileSetup != true) {
+      final user = authState.user!;
+      final uid = user.id ?? '';
+      final phone = user.phoneNumber ?? '';
+      if (uid.isNotEmpty) {
+        if (!SupabaseService.isInitialized) return;
+        String? profileId = await SupabaseService.resolveCurrentProfileId();
+        if (!mounted || ref.read(authNotifierProvider).user?.id != uid) return;
+        if (profileId == null && AuthUser.usableDisplayName(user.displayName) != null) {
+          try {
+            profileId = (await CloudIdentityRepository().syncUserIdentity(
+              rawPhone: phone,
+              displayName: user.displayName,
+            ))?.profileId;
+          } catch (error) {
+            debugPrint('[TurfScore:Main] Profile bootstrap unavailable: $error');
+          }
+        }
+        if (!mounted || ref.read(authNotifierProvider).user?.id != uid) return;
+        final prefs = ref.read(sharedPrefsProvider);
+        final skippedKey = 'cloud_restore_skipped_$uid';
+        final previousSkipped = prefs.getInt(skippedKey) ?? 0;
+        ref.read(matchesAwaitingCloudReconciliationProvider.notifier).state =
+            previousSkipped;
+        if (profileId == null || profileId.isEmpty) return;
+
+        bool isCurrentAccount() {
+          if (!mounted) return false;
+          final current = ref.read(authNotifierProvider);
+          return current.isAuthenticated && current.user?.id == uid;
+        }
+
+        final guestBackupKey = 'guest_backup_requested_$uid';
+        if (prefs.getBool(guestBackupKey) == true) {
+          final completed = await ref.read(guestBackupServiceProvider)
+              .startGuestBackup(uid, verifiedUserPhone: phone,
+                  resolvedProfileId: profileId);
+          if (completed) await prefs.remove(guestBackupKey);
+        }
+        if (!isCurrentAccount()) return;
+
+        try {
+          await ref.read(syncManagerProvider).triggerSync(reason: 'account_refresh');
+        } catch (error) {
+          debugPrint('[TurfScore:Main] Queue processing unavailable: $error');
+        }
+        if (!isCurrentAccount()) return;
+        final result = await ref.read(cloudRestoreServiceProvider).restoreUserData(
+              profileId,
+              isCurrentAccount: isCurrentAccount,
+            );
+        if (!isCurrentAccount()) return;
+        if (result.isSuccess || result.isPartial) {
+          final skipped = result.skippedMatches.length;
+          ref.read(matchesAwaitingCloudReconciliationProvider.notifier).state =
+              skipped;
+          ref.invalidate(playerCareerStatsProvider);
+          await prefs.setInt(skippedKey, skipped);
+          if (result.isPartial && mounted && previousSkipped != skipped) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+              content: Text('Available data restored. $skipped '
+                  '${skipped == 1 ? 'match is' : 'matches are'} still awaiting cloud reconciliation.'),
+            ));
+          }
+        } else {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: const Text('Cloud restore could not finish.'),
+            action: SnackBarAction(label: 'Retry', onPressed: _checkAndStartSync),
+          ));
+        }
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.user?.id != next.user?.id ||
+          next.mode != AuthMode.authenticated) {
+        ref.read(matchesAwaitingCloudReconciliationProvider.notifier).state = 0;
+      }
+      if (next.mode == AuthMode.authenticated && next.user != null) {
+        _checkAndStartSync();
+      }
+    });
+
     final location = GoRouterState.of(context).uri.toString();
 
     int getIndex() {
@@ -355,7 +622,7 @@ class MainScaffold extends StatelessWidget {
     }
 
     return Scaffold(
-      body: child,
+      body: widget.child,
       bottomNavigationBar: PremiumBottomNavigation(
         selectedIndex: getIndex(),
         onDestinationSelected: (index) {
@@ -392,44 +659,57 @@ class WelcomeScreen extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0),
+          padding: const EdgeInsets.symmetric(horizontal: 28.0),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.sports_cricket,
-                  size: 90, color: AppColors.primary),
-              const SizedBox(height: 24),
+              const BrandLogo(size: 96),
+              const SizedBox(height: 32),
               const Text(
-                'Welcome to TurfScore',
+                'Every Match.\nYour Cricket Story.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Create your first team and add players to begin scoring.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 16, color: Colors.grey),
-              ),
-              const SizedBox(height: 48),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () => context.push('/teams/create'),
-                  child: const Text('Create Your First Team',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                  height: 1.2,
                 ),
               ),
               const SizedBox(height: 16),
-              TextButton(
-                onPressed: () => context.push('/demo-scoring'),
-                child: const Text('Explore Demo',
-                    style: TextStyle(color: Colors.grey, fontSize: 15)),
+              const Text(
+                'Score your turf matches, track your journey, and keep your cricket history with you.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 15,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 48),
+              PrimaryButton(
+                label: 'Continue with Mobile Number',
+                icon: Icons.phone_android_rounded,
+                onPressed: () {
+                  AnalyticsService.logMobileLoginSelected();
+                  ref.read(authNotifierProvider.notifier).clearError();
+                  context.push('/auth/phone');
+                },
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  AnalyticsService.logGuestContinueSelected();
+                  await ref.read(authNotifierProvider.notifier).continueAsGuest();
+                  AnalyticsService.logGuestSessionStarted();
+                  if (context.mounted) context.go('/');
+                },
+                icon: const Icon(Icons.person_outline),
+                label: const Text('Continue as Guest'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
               ),
             ],
           ),
@@ -457,17 +737,89 @@ class HomeScreen extends ConsumerWidget {
       );
     }
 
-    // 2. Stage 1: No Teams (0 teams in SQLite)
-    if (homeState.stage == HomeStage.noTeams) {
-      return const WelcomeScreen();
-    }
-
     final profile = ref.watch(profileNotifierProvider);
     Color primaryColor = const Color(0xFF0D6EFD);
     try {
       primaryColor =
           Color(int.parse(profile.primaryColorHex.replaceFirst('#', '0xFF')));
     } catch (_) {}
+
+    // 2. Stage 1: No Teams (0 teams in SQLite)
+    if (homeState.stage == HomeStage.noTeams) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              BrandLogo(size: 34),
+              SizedBox(width: 10),
+              Text('TurfScore'),
+            ],
+          ),
+          actions: [
+            const NotificationBadgeIcon(),
+            IconButton(
+              icon: CricketBadgeWidget(
+                jerseyNumber: profile.jerseyNumberDisplay,
+                style: profile.iconStyle,
+                primaryColor: primaryColor,
+                size: 32,
+              ),
+              tooltip: 'Profile & Settings',
+              onPressed: () => context.push('/profile'),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const BrandLogo(size: 80),
+                const SizedBox(height: 24),
+                const Text(
+                  'Create Your First Team',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Add players and set up your team to begin scoring turf cricket matches.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 36),
+                PrimaryButton(
+                  label: 'Create Your First Team',
+                  icon: Icons.add_circle_outline_rounded,
+                  onPressed: () => context.push('/teams/create'),
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () => context.push('/demo-scoring'),
+                  icon: const Icon(Icons.play_circle_outline_rounded),
+                  label: const Text('Explore Demo Scoring'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -480,6 +832,7 @@ class HomeScreen extends ConsumerWidget {
           ],
         ),
         actions: [
+          const NotificationBadgeIcon(),
           IconButton(
             icon: CricketBadgeWidget(
               jerseyNumber: profile.jerseyNumberDisplay,
@@ -512,6 +865,24 @@ class HomeScreen extends ConsumerWidget {
                       if (matchState == null || matchState.innings.isEmpty) {
                         return const Text('Match ready to resume',
                             style: TextStyle(color: Colors.white70));
+                      }
+                      final issue =
+                          MatchDestinationResolver.validateLiveState(matchState);
+                      if (issue != null) {
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          textColor: Colors.white,
+                          iconColor: Colors.white,
+                          title: const Text('Live match needs review'),
+                          subtitle: Text(issue),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => context.push(
+                            MatchDestinationResolver.routeFor(
+                              matchId: homeState.activeMatch!.id,
+                              status: homeState.activeMatch!.status,
+                            ),
+                          ),
+                        );
                       }
                       return LiveMatchSummaryCard.fromMatchState(
                         matchState,
@@ -582,7 +953,7 @@ class HomeScreen extends ConsumerWidget {
                 onViewAll: () => context.go('/teams'),
               ),
               const SizedBox(height: 10),
-              _buildTeamCard(context, ref, homeState.teams.first),
+              _buildTeamCard(homeState.teams.first),
               const SizedBox(height: 16),
             ],
 
@@ -621,7 +992,7 @@ class HomeScreen extends ConsumerWidget {
                       context,
                       title: 'Create Match',
                       icon: Icons.stadium_rounded,
-                      color: AppColors.primary,
+                      featured: true,
                       onTap: () => context.push('/matches/create'),
                     ),
                   ),
@@ -631,7 +1002,6 @@ class HomeScreen extends ConsumerWidget {
                       context,
                       title: 'Create Team',
                       icon: Icons.groups_3_rounded,
-                      color: AppColors.accent,
                       onTap: () => context.push('/teams/create'),
                     ),
                   ),
@@ -659,9 +1029,7 @@ class HomeScreen extends ConsumerWidget {
               onViewAll: () => context.go('/teams'),
             ),
             const SizedBox(height: 10),
-            ...homeState.teams
-                .take(3)
-                .map((team) => _buildTeamCard(context, ref, team)),
+            ...homeState.teams.take(3).map((team) => _buildTeamCard(team)),
             const SizedBox(height: 24),
           ],
 
@@ -677,7 +1045,8 @@ class HomeScreen extends ConsumerWidget {
             ...homeState.drafts.take(2).map((m) => DraftMatchCard(
                   key: ValueKey('home-draft-card-${m.id}'),
                   match: m,
-                  onResume: () => context.push('/matches/create?draftId=${m.id}'),
+                  onResume: () =>
+                      context.push('/matches/create?draftId=${m.id}'),
                   onDelete: () async {
                     try {
                       await ref
@@ -804,12 +1173,11 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildTeamCard(
-      BuildContext context, WidgetRef ref, TeamsTableData team) {
-    return FutureBuilder<List<PlayersTableData>>(
-      future: ref.read(teamRepositoryProvider).getTeamPlayers(team.id),
-      builder: (context, snapshot) {
-        final players = snapshot.data ?? [];
+  Widget _buildTeamCard(TeamsTableData team) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final players =
+            ref.watch(teamRosterStreamProvider(team.id)).valueOrNull ?? [];
         return TeamCard(
           team: team,
           players: players,
@@ -824,24 +1192,47 @@ class HomeScreen extends ConsumerWidget {
   Widget _buildActionCard(BuildContext context,
       {required String title,
       required IconData icon,
-      required Color color,
-      required VoidCallback onTap}) {
+      required VoidCallback onTap,
+      bool featured = false}) {
+    final foreground = featured ? Colors.white : AppColors.textPrimary;
     return Semantics(
       button: true,
       label: title,
+      excludeSemantics: true,
+      onTap: onTap,
       child: AppCard(
         onTap: onTap,
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+        color: featured ? AppColors.heroInk : AppColors.surface,
+        elevated: false,
+        padding: const EdgeInsets.all(14),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CircleAvatar(
-                backgroundColor: color.withValues(alpha: 0.1),
-                radius: 20,
-                child: Icon(icon, color: color, size: 22)),
-            const SizedBox(height: 8),
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: featured
+                      ? Colors.white.withValues(alpha: .14)
+                      : AppColors.primaryTint,
+                  radius: 18,
+                  child: Icon(icon,
+                      color: featured ? AppColors.heroAccent : AppColors.primary,
+                      size: 21),
+                ),
+                const Spacer(),
+                Icon(Icons.arrow_outward_rounded,
+                    size: 17,
+                    color: featured
+                        ? AppColors.heroLabel
+                        : AppColors.textSecondary),
+              ],
+            ),
+            const SizedBox(height: 14),
             Text(title,
-                style:
-                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w800,
+                    )),
           ],
         ),
       ),
@@ -998,29 +1389,16 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 ],
                 const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Text(
-                      '${m.format.toUpperCase()} • ${m.totalOvers != null ? "${m.totalOvers} Overs • " : ""}$dateStr',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF6B7280),
-                      ),
-                    ),
-                    if (m.venueName != null && m.venueName!.trim().isNotEmpty) ...[
-                      const Spacer(),
-                      Flexible(
-                        child: Text(
-                          m.venueName!.trim(),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF9CA3AF),
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ],
+                Text(
+                  [
+                    m.format.toUpperCase(),
+                    if (m.totalOvers != null) '${m.totalOvers} overs',
+                    dateStr,
+                    if (m.venueName?.trim().isNotEmpty == true)
+                      m.venueName!.trim(),
+                  ].join(' • '),
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.textSecondary),
                 ),
               ],
             ),
@@ -1051,18 +1429,34 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final matchesAsync = ref.watch(matchRepositoryProvider).getAllMatches();
+    final matchesAsync = ref.watch(matchHistoryStreamProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Match History')),
-      body: FutureBuilder<List<MatchesTableData>>(
-        future: matchesAsync,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          var matches = snapshot.data ?? [];
+      appBar: AppBar(
+        title: const Text('Match History'),
+        actions: [
+          IconButton(
+            icon: Icon(
+                _sortNewestFirst ? Icons.south_rounded : Icons.north_rounded),
+            tooltip:
+                _sortNewestFirst ? 'Sort: Newest First' : 'Sort: Oldest First',
+            onPressed: () =>
+                setState(() => _sortNewestFirst = !_sortNewestFirst),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: matchesAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) => EmptyStateWidget(
+          icon: Icons.error_outline_rounded,
+          title: 'Couldn’t load matches',
+          message: 'Try loading match history again.',
+          actionLabel: 'Try again',
+          onAction: () => ref.invalidate(matchHistoryStreamProvider),
+        ),
+        data: (data) {
+          var matches = data.toList();
 
           // Filtering
           if (_selectedFilter == 'completed') {
@@ -1111,40 +1505,26 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                       },
                     ),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        ChoiceChip(
-                          label: const Text('All'),
-                          selected: _selectedFilter == 'all',
-                          onSelected: (val) =>
-                              setState(() => _selectedFilter = 'all'),
-                        ),
-                        const SizedBox(width: 6),
-                        ChoiceChip(
-                          label: const Text('Completed'),
-                          selected: _selectedFilter == 'completed',
-                          onSelected: (val) =>
-                              setState(() => _selectedFilter = 'completed'),
-                        ),
-                        const SizedBox(width: 6),
-                        ChoiceChip(
-                          label: const Text('Drafts / Active'),
-                          selected: _selectedFilter == 'draft',
-                          onSelected: (val) =>
-                              setState(() => _selectedFilter = 'draft'),
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          icon: Icon(_sortNewestFirst
-                              ? Icons.sort_by_alpha
-                              : Icons.history),
-                          tooltip: _sortNewestFirst
-                              ? 'Sort: Newest First'
-                              : 'Sort: Oldest First',
-                          onPressed: () => setState(
-                              () => _sortNewestFirst = !_sortNewestFirst),
-                        ),
-                      ],
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 2,
+                        children: [
+                          for (final (value, label) in const [
+                            ('all', 'All'),
+                            ('completed', 'Completed'),
+                            ('draft', 'Drafts / Active'),
+                          ])
+                            ChoiceChip(
+                              label: Text(label),
+                              showCheckmark: false,
+                              selected: _selectedFilter == value,
+                              onSelected: (_) =>
+                                  setState(() => _selectedFilter = value),
+                            ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -1154,11 +1534,26 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                 child: matches.isEmpty
                     ? EmptyStateWidget(
                         icon: Icons.calendar_month_rounded,
-                        title: 'No matches yet',
-                        message:
-                            'Create a match to start scoring. Completed games and scorecards will stay available here.',
-                        actionLabel: 'Create Match',
-                        onAction: () => context.push('/matches/create'),
+                        title: query.isEmpty && _selectedFilter == 'all'
+                            ? 'No matches yet'
+                            : 'No results',
+                        message: query.isEmpty && _selectedFilter == 'all'
+                            ? 'Create a match to start scoring.'
+                            : 'Try another search or view all matches.',
+                        actionLabel: query.isEmpty && _selectedFilter == 'all'
+                            ? 'Create Match'
+                            : 'Clear filters',
+                        actionIcon: query.isEmpty && _selectedFilter == 'all'
+                            ? Icons.add_rounded
+                            : Icons.filter_alt_off_outlined,
+                        onAction: () {
+                          if (query.isEmpty && _selectedFilter == 'all') {
+                            context.push('/matches/create');
+                          } else {
+                            _searchController.clear();
+                            setState(() => _selectedFilter = 'all');
+                          }
+                        },
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1169,8 +1564,8 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                             return DraftMatchCard(
                               key: ValueKey('draft-list-card-${m.id}'),
                               match: m,
-                              onResume: () =>
-                                  context.push('/matches/create?draftId=${m.id}'),
+                              onResume: () => context
+                                  .push('/matches/create?draftId=${m.id}'),
                               onDelete: () async {
                                 try {
                                   await ref
@@ -1188,19 +1583,18 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                          content:
-                                              Text('Failed to delete draft: $e')),
+                                          content: Text(
+                                              'Failed to delete draft: $e')),
                                     );
                                   }
                                 }
                               },
                             );
                           }
-                          final dateStr =
-                              DateTime.fromMillisecondsSinceEpoch(m.createdAt)
-                                  .toIso8601String()
-                                  .split('T')
-                                  .first;
+                          final dateStr = MatchDateTimeFormatter.date(
+                            DateTime.fromMillisecondsSinceEpoch(
+                                m.endedAt ?? m.startedAt ?? m.scheduledAt),
+                          );
                           final destination =
                               MatchDestinationResolver.resolveStatus(m.status);
                           final isLive =
@@ -1208,11 +1602,6 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                                   destination == MatchDestination.inningsBreak;
                           final isCompleted = destination ==
                               MatchDestination.completedScorecard;
-                          final statusColor = isCompleted
-                              ? Colors.green
-                              : isLive
-                                  ? Colors.red.shade700
-                                  : Colors.orange.shade700;
                           final statusLabel = isLive
                               ? (destination == MatchDestination.inningsBreak
                                   ? 'Innings break'
@@ -1231,172 +1620,87 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                                       ? StatusBadgeTone.danger
                                       : StatusBadgeTone.warning;
 
-                          return Card(
+                          final route = MatchDestinationResolver.routeFor(
+                            matchId: m.id,
+                            status: m.status,
+                          );
+                          return AppCard(
                             margin: const EdgeInsets.only(bottom: 10),
-                            child: InkWell(
-                              onTap: () => context.push(
-                                MatchDestinationResolver.routeFor(
-                                  matchId: m.id,
-                                  status: m.status,
-                                ),
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                            elevated: false,
+                            onTap: () => context.push(route),
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
-                                    CircleAvatar(
-                                      backgroundColor: statusColor,
-                                      child: Icon(
-                                        isCompleted
-                                            ? Icons.emoji_events
-                                            : isLive
-                                                ? Icons.play_arrow
-                                                : Icons.edit,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
                                     Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(children: [
-                                            Expanded(
-                                              child: Text(
-                                                m.matchName ?? 'Match ${m.id}',
-                                                style: const TextStyle(
-                                                    fontWeight:
-                                                        FontWeight.bold),
-                                              ),
+                                      child: Text(
+                                        m.matchName ?? 'Match',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
                                             ),
-                                            StatusBadge(
-                                              label: statusLabel,
-                                              tone: statusTone,
-                                            ),
-                                            if (m.status == 'draft') ...[
-                                              const SizedBox(width: 4),
-                                              PopupMenuButton<String>(
-                                                icon: const Icon(Icons.more_vert, size: 20),
-                                                padding: EdgeInsets.zero,
-                                                constraints: const BoxConstraints(),
-                                                onSelected: (action) async {
-                                                  if (action == 'resume') {
-                                                    context.push('/matches/create?draftId=${m.id}');
-                                                  } else if (action == 'delete') {
-                                                    final confirm = await showDeleteDraftConfirmationDialog(
-                                                      context,
-                                                      matchName: m.matchName ?? 'Draft Match',
-                                                    );
-                                                    if (confirm) {
-                                                      try {
-                                                        await ref.read(matchRepositoryProvider).deleteDraftMatch(m.id);
-                                                        if (context.mounted) {
-                                                          ScaffoldMessenger.of(context).showSnackBar(
-                                                            const SnackBar(content: Text('Draft match deleted.')),
-                                                          );
-                                                        }
-                                                      } catch (e) {
-                                                        if (context.mounted) {
-                                                          ScaffoldMessenger.of(context).showSnackBar(
-                                                            SnackBar(content: Text('Failed to delete draft: $e')),
-                                                          );
-                                                        }
-                                                      }
-                                                    }
-                                                  }
-                                                },
-                                                itemBuilder: (ctx) => [
-                                                  const PopupMenuItem(
-                                                    value: 'resume',
-                                                    child: Row(
-                                                      children: [
-                                                        Icon(Icons.play_arrow, color: AppColors.primary),
-                                                        SizedBox(width: 8),
-                                                        Text('Resume Match'),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  PopupMenuItem(
-                                                    value: 'delete',
-                                                    child: Row(
-                                                      children: [
-                                                        Icon(Icons.delete_outline, color: Colors.red.shade700),
-                                                        SizedBox(width: 8),
-                                                        Text('Delete Draft', style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.bold)),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ]),
-                                          Text(
-                                            '${m.format.toUpperCase()} • $dateStr • ${m.venueName ?? "Local Field"}',
-                                          ),
-                                          if (m.endedManually)
-                                            Text(
-                                              '${m.resultText ?? 'Match ended'}${m.endReasonText == null ? '' : ' — ${m.endReasonText}'}',
-                                              style: const TextStyle(
-                                                  fontWeight: FontWeight.w600),
-                                            ),
-                                          if (isLive)
-                                            FutureBuilder<MatchState?>(
-                                              future: ref
-                                                  .read(matchRepositoryProvider)
-                                                  .getMatchState(m.id),
-                                              builder: (context, state) {
-                                                final live = state.data;
-                                                if (live == null ||
-                                                    live.innings.isEmpty) {
-                                                  return const SizedBox
-                                                      .shrink();
-                                                }
-                                                return Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          top: 8),
-                                                  child: LiveMatchSummaryCard
-                                                      .fromMatchState(
-                                                    live,
-                                                    variant:
-                                                        LiveMatchCardVariant
-                                                            .historyCompact,
-                                                    darkSurface: false,
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          const SizedBox(height: 8),
-                                          Align(
-                                            alignment: Alignment.centerRight,
-                                            child: TextButton.icon(
-                                              onPressed: () => context.push(
-                                                MatchDestinationResolver
-                                                    .routeFor(
-                                                  matchId: m.id,
-                                                  status: m.status,
-                                                ),
-                                              ),
-                                              icon: Icon(isLive
-                                                  ? Icons.play_circle
-                                                  : isCompleted
-                                                      ? Icons.scoreboard
-                                                      : Icons.edit_note),
-                                              label: Text(
-                                                MatchDestinationResolver
-                                                    .actionLabel(m.status),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
                                       ),
                                     ),
+                                    const SizedBox(width: 8),
+                                    StatusBadge(
+                                        label: statusLabel, tone: statusTone),
                                   ],
                                 ),
-                              ),
+                                const SizedBox(height: 4),
+                                Text(
+                                    [
+                                      m.format.toUpperCase(),
+                                      if (m.totalOvers != null)
+                                        '${m.totalOvers} overs',
+                                      dateStr,
+                                      if (m.venueName?.trim().isNotEmpty ==
+                                          true)
+                                        m.venueName!.trim(),
+                                    ].join(' • '),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: AppColors.textSecondary,
+                                        )),
+                                if (m.resultText?.trim().isNotEmpty == true ||
+                                    m.endedManually)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Text(
+                                        [
+                                          m.resultText ?? 'Match ended',
+                                          if (m.endReasonText
+                                                  ?.trim()
+                                                  .isNotEmpty ==
+                                              true)
+                                            m.endReasonText!,
+                                        ].join(' — '),
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700)),
+                                  ),
+                                if (isLive) _ActiveMatchPreview(matchId: m.id),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        MatchDestinationResolver.actionLabel(
+                                            m.status),
+                                        style: const TextStyle(
+                                            color: AppColors.primary,
+                                            fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                    const Icon(Icons.chevron_right_rounded,
+                                        color: AppColors.primary),
+                                  ],
+                                ),
+                              ],
                             ),
                           );
                         },
@@ -1410,43 +1714,129 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
   }
 }
 
+final _matchPreviewStateProvider =
+    FutureProvider.autoDispose.family<MatchState?, String>(
+  (ref, matchId) {
+    ref.watch(activeMatchStreamProvider);
+    return ref.watch(matchRepositoryProvider).getMatchState(matchId);
+  },
+);
+
+class _ActiveMatchPreview extends ConsumerWidget {
+  const _ActiveMatchPreview({required this.matchId});
+
+  final String matchId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final live = ref.watch(_matchPreviewStateProvider(matchId)).valueOrNull;
+    if (live == null || live.innings.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: LiveMatchSummaryCard.fromMatchState(
+        live,
+        variant: LiveMatchCardVariant.historyCompact,
+        darkSurface: false,
+      ),
+    );
+  }
+}
+
 class ScoreTabScreen extends ConsumerWidget {
   const ScoreTabScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final activeMatchAsync =
-        ref.watch(matchRepositoryProvider).getActiveMatch();
-
+    final activeMatch = ref.watch(activeMatchStreamProvider);
+    final active = activeMatch.valueOrNull;
+    final matchState = active == null
+        ? null
+        : ref.watch(_matchPreviewStateProvider(active.id));
+    final liveState = matchState?.valueOrNull;
+    if (active != null && liveState != null) {
+      return ScorecardScreen(
+        engine: CricketScoringEngine(liveState),
+        onResumeScoring: () => context.push(MatchDestinationResolver.routeFor(
+          matchId: active.id, status: active.status,
+        )),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Live Score')),
-      body: FutureBuilder<MatchesTableData?>(
-        future: activeMatchAsync,
-        builder: (context, snapshot) {
-          final active = snapshot.data;
-          if (active == null) {
-            return EmptyStateWidget(
-              icon: Icons.scoreboard_rounded,
-              title: 'No live match',
-              message:
-                  'Create a match to unlock live scoring, player figures, and ball-by-ball updates.',
-              actionLabel: 'Create Match',
-              onAction: () => context.push('/matches/create'),
-            );
-          }
-
-          return FutureBuilder<MatchState?>(
-            future: ref.read(matchRepositoryProvider).getMatchState(active.id),
-            builder: (context, matchSnapshot) {
-              if (!matchSnapshot.hasData) {
-                return const Center(child: CircularProgressIndicator());
+      body: activeMatch.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (error, stack) =>
+                const Center(child: Text('Couldn’t load live scoring.')),
+            data: (active) {
+              if (active != null) {
+                return matchState?.isLoading == true
+                    ? const Center(child: CircularProgressIndicator())
+                    : const Center(child: Text('Couldn’t load this scorecard.'));
               }
-              final engine = CricketScoringEngine(matchSnapshot.data!);
-              return ScorecardScreen(engine: engine);
+
+              final drafts = ref.watch(draftMatchesStreamProvider).valueOrNull;
+              final draft =
+                  drafts == null || drafts.isEmpty ? null : drafts.first;
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AppCard(
+                      color: AppColors.heroInk,
+                      elevated: false,
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.scoreboard_outlined,
+                              color: AppColors.heroAccent, size: 30),
+                          const SizedBox(height: 14),
+                          Text('No live match',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .headlineSmall
+                                  ?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                  )),
+                          const SizedBox(height: 6),
+                          Text(
+                              draft?.matchName ??
+                                  'Set up a match to start ball-by-ball scoring.',
+                              style:
+                                  const TextStyle(color: AppColors.heroLabel)),
+                          const SizedBox(height: 20),
+                          PrimaryButton(
+                            label:
+                                draft == null ? 'Create Match' : 'Resume draft',
+                            icon: draft == null
+                                ? Icons.add_rounded
+                                : Icons.play_arrow_rounded,
+                            onPressed: () => context.push(draft == null
+                                ? '/matches/create'
+                                : '/matches/create?draftId=${draft.id}'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    AppCard(
+                      padding: EdgeInsets.zero,
+                      elevated: false,
+                      child: ListTile(
+                        leading: const Icon(Icons.history_rounded,
+                            color: AppColors.primary),
+                        title: const Text('Match History'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.go('/matches'),
+                      ),
+                    ),
+                  ],
+                ),
+              );
             },
-          );
-        },
-      ),
+          ),
     );
   }
 }

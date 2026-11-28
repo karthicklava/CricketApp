@@ -528,6 +528,9 @@ class ScorecardPdfService {
   }
 
   static String _formatPdfTossSummary(MatchState state) {
+    if (state.tossWinnerTeamId.isEmpty || state.tossDecision.isEmpty) {
+      return 'Toss details unavailable';
+    }
     final winnerName = state.tossWinnerTeamId == state.teamA.id
         ? state.teamA.name
         : (state.tossWinnerTeamId == state.teamB.id

@@ -2,103 +2,540 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' hide User;
+import '../../core/services/supabase_service.dart';
+import '../cloud/repositories/cloud_identity_repository.dart';
 import '../local/database.dart';
+import 'cloud_sync_engine.dart';
+import 'sync_queue_repository.dart';
 
 enum SyncState { offline, syncing, synced, error }
 
 class SyncManager {
   final AppDatabase _db;
-  final Dio _dio;
+  final Dio? _dio;
   final String serverBaseUrl;
+  final CloudSyncEngine _engine;
 
-  StreamSubscription<ConnectivityResult>? _connectivitySub;
-  bool _isSyncing = false;
-  SyncState _state = SyncState.offline;
+  StreamSubscription? _connectivitySub;
+  ConnectivityResult _networkStatus = ConnectivityResult.wifi;
 
-  SyncManager(this._db, this._dio,
-      {this.serverBaseUrl = 'http://localhost:3000/api/v1'}) {
+  SyncManager(
+    this._db, [
+    this._dio,
+    this.serverBaseUrl = 'http://localhost:3000/api/v1',
+  ]) : _engine = CloudSyncEngine() {
+    _engine.onRetryWakeup = ({required String reason}) => triggerSync(reason: reason);
     _initConnectivityListener();
+    _engine.recoverStaleSyncingItems(60000); // 60s timeout recovery
   }
 
-  SyncState get state => _state;
+  SyncState get state {
+    switch (_engine.state) {
+      case SyncEngineState.offline:
+        return SyncState.offline;
+      case SyncEngineState.syncing:
+        return SyncState.syncing;
+      case SyncEngineState.synced:
+        return SyncState.synced;
+      case SyncEngineState.error:
+        return SyncState.error;
+    }
+  }
+
+  CloudSyncEngine get engine => _engine;
 
   void _initConnectivityListener() {
-    _connectivitySub = Connectivity().onConnectivityChanged.listen((result) {
-      if (result != ConnectivityResult.none) {
-        _state = SyncState.syncing;
-        processPendingQueue();
-      } else {
-        _state = SyncState.offline;
+    try {
+      _networkStatus = ConnectivityResult.wifi;
+      Connectivity().checkConnectivity().then((dynamic result) {
+        if (result is List<ConnectivityResult>) {
+          _networkStatus = result.contains(ConnectivityResult.none) && result.length == 1
+              ? ConnectivityResult.none
+              : ConnectivityResult.wifi;
+        } else if (result is ConnectivityResult) {
+          _networkStatus = result;
+        }
+        if (_networkStatus != ConnectivityResult.none) {
+          triggerSync(reason: 'connectivity_check');
+        }
+      }).catchError((_) {
+        _networkStatus = ConnectivityResult.wifi;
+        triggerSync(reason: 'connectivity_fallback');
+      });
+
+      _connectivitySub = Connectivity().onConnectivityChanged.listen((dynamic result) {
+        if (result is List<ConnectivityResult>) {
+          _networkStatus = result.contains(ConnectivityResult.none) && result.length == 1
+              ? ConnectivityResult.none
+              : ConnectivityResult.wifi;
+        } else if (result is ConnectivityResult) {
+          _networkStatus = result;
+        }
+        if (_networkStatus != ConnectivityResult.none) {
+          _engine.accelerateRetries(reason: 'connectivity_changed');
+          triggerSync(reason: 'connectivity_changed');
+        }
+      }, onError: (_) {});
+    } catch (_) {
+      _networkStatus = ConnectivityResult.wifi;
+      triggerSync(reason: 'connectivity_catch');
+    }
+  }
+
+  bool _hasRunDirectTest = false;
+  bool _hasVerifiedAuth = false;
+  String? _deliveryRecoveryUser;
+
+  Future<void> _hydrateDurableQueue() async {
+    if (_engine.isSyncing) return;
+    List<SyncQueueTableData> rows;
+    try {
+      rows = await _db.getSyncQueueItemsForRecovery();
+    } catch (error) {
+      // A disposed database during application/test teardown is not a sync
+      // failure and must not create an unhandled background future.
+      debugPrint('[TurfScore][SYNC][DURABLE_QUEUE_UNAVAILABLE] $error');
+      return;
+    }
+    _engine.replaceQueueFromDurableStore(rows
+        .where((row) => row.entityId.isNotEmpty || row.eventId != null)
+        .map((row) => SyncQueueItem(
+              id: row.id,
+              entityType: row.entityType,
+              entityId: row.entityId.isNotEmpty ? row.entityId : row.eventId!,
+              operation: row.operation,
+              priority: row.priority,
+              dependencyEntityType: row.dependencyEntityType,
+              dependencyEntityId: row.dependencyEntityId,
+              matchId: row.matchId,
+              payloadJson: row.payloadJson,
+              attempts: row.attempts,
+              nextRetryAt: row.nextRetryAt,
+              lastAttemptAt: row.lastAttemptAt,
+              status: row.status == 'syncing' ? 'retry_pending' : row.status,
+              lastError: row.errorMessage,
+              createdAt: row.createdAt,
+              updatedAt: row.updatedAt,
+            ))
+        .toList());
+  }
+
+  Future<void> _persistWorkerState() async {
+    for (final item in _engine.queue) {
+      // Queue ids from the durable hydration are SQLite row ids. Synthetic
+      // in-memory test items are intentionally ignored here.
+      if (item.id <= 0) continue;
+      try {
+        await _db.updateDurableSyncItem(
+          item.id,
+          operation: item.operation,
+          payloadJson: item.payloadJson,
+          status: item.status,
+          attempts: item.attempts,
+          nextRetryAt: item.nextRetryAt,
+          lastAttemptAt: item.lastAttemptAt,
+          error: item.lastError,
+        );
+      } catch (error) {
+        debugPrint('[TurfScore][SYNC][DURABLE_QUEUE_PERSIST_UNAVAILABLE] $error');
+        return;
+      }
+    }
+  }
+
+  Future<void>? _activeSync;
+  String? _nextSyncReason;
+
+  /// Serializes hydration, sending and persistence. A trigger during a pass
+  /// schedules another read of SQLite after that pass has persisted.
+  Future<void> triggerSync({String reason = 'manual'}) {
+    _nextSyncReason = reason;
+    return _activeSync ??= Future<void>.microtask(() async {
+      try {
+        while (_nextSyncReason != null) {
+          final nextReason = _nextSyncReason!;
+          _nextSyncReason = null;
+          await _runSync(nextReason);
+        }
+      } finally {
+        _activeSync = null;
       }
     });
   }
 
-  /// Uploads pending delivery events from SQLite sync_queue in batch
-  Future<void> processPendingQueue() async {
-    if (_isSyncing) return;
-    _isSyncing = true;
+  Future<void> _runSync(String reason) async {
+    await _hydrateDurableQueue();
+    final isProcessing = _engine.isSyncing;
+    final pendingCount = _engine.queue.where((i) => i.isPending).length;
 
+    if (reason.contains('connectivity') || reason.contains('network') || reason == 'manual_retry' || reason == 'retry_wakeup') {
+      _engine.accelerateRetries(reason: reason);
+    }
+
+    debugPrint('''[TurfScore][SYNC][TRIGGER]
+reason=$reason
+isSyncing=$isProcessing
+needsAnotherPass=${_engine.needsAnotherPass}
+queuePending=$pendingCount''');
+
+    if (isProcessing) {
+      _engine.requestAnotherPass(reason: reason);
+      return;
+    }
+
+    bool isOnline = _networkStatus != ConnectivityResult.none;
+    if (!isOnline && SupabaseService.isInitialized) {
+      isOnline = await SupabaseService.checkConnection();
+    }
+
+    User? fbUser;
     try {
-      final pendingItems = await _db.getPendingSyncItems();
-      if (pendingItems.isEmpty) {
-        _state = SyncState.synced;
-        _isSyncing = false;
-        return;
+      fbUser = FirebaseAuth.instance.currentUser;
+    } catch (_) {}
+
+    if (!_hasVerifiedAuth && fbUser != null && SupabaseService.isInitialized && SupabaseService.client != null) {
+      try {
+        final rpcResult = await SupabaseService.client!.rpc('verify_firebase_jwt_auth_rpc');
+        debugPrint('[TurfScore][AUTH][RPC] result=$rpcResult');
+        _hasVerifiedAuth = true;
+      } catch (rpcErr) {
+        debugPrint('[TurfScore][AUTH][RPC] result=ERROR: $rpcErr');
       }
+    }
 
-      // Group pending events by matchId
-      final Map<String, List<SyncQueueTableData>> matchBatches = {};
-      for (final item in pendingItems) {
-        matchBatches.putIfAbsent(item.matchId, () => []).add(item);
+    final client = SupabaseService.client;
+    if (isOnline && fbUser != null && client != null &&
+        _deliveryRecoveryUser != fbUser.uid) {
+      try {
+        // This relation is created atomically with the replacement index.
+        await client.from('delivery_tombstones').select('match_id').limit(0);
+        final count = await _db.requeueLegacyDeliveryConflicts();
+        _deliveryRecoveryUser = fbUser.uid;
+        debugPrint('[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] count=$count');
+        if (count > 0) await _hydrateDurableQueue();
+      } on PostgrestException catch (error) {
+        debugPrint('[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] code=${error.code}');
+      } catch (error) {
+        debugPrint('[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] errorType=${error.runtimeType}');
       }
+    }
 
-      for (final entry in matchBatches.entries) {
-        final matchId = entry.key;
-        final items = entry.value;
+    if (isOnline && fbUser != null && await _db.recoverLegacyManualMatchEnds() > 0) {
+      await _hydrateDurableQueue();
+    }
+    await _engine.processQueue(
+      isOnline: isOnline,
+      reason: reason,
+      syncItemHandler: (item) async {
+        if (!SupabaseService.isInitialized || SupabaseService.client == null) {
+          debugPrint('[TurfScore][SYNC][RETURN] reason=not_initialized');
+          return false;
+        }
 
-        final payloads = items.map((i) => jsonDecode(i.payloadJson)).toList();
-
+        // PHASE 6 — VERIFY FIREBASE TOKEN
+        User? user;
         try {
-          final response = await _dio.post(
-            '$serverBaseUrl/matches/$matchId/events/sync',
-            data: {
-              'deviceId': items.first.payloadJson.contains('scorerDeviceId')
-                  ? jsonDecode(items.first.payloadJson)['scorerDeviceId']
-                  : 'local_device',
-              'events': payloads,
-            },
-            options: Options(
-              sendTimeout: const Duration(seconds: 10),
-              receiveTimeout: const Duration(seconds: 10),
-            ),
-          );
+          user = FirebaseAuth.instance.currentUser;
+        } catch (_) {}
 
-          if (response.statusCode == 200 || response.statusCode == 201) {
-            // Mark items as synced
-            for (final item in items) {
-              await _db.updateSyncItemStatus(item.id, 'synced');
-            }
-          }
-        } on DioException catch (e) {
-          for (final item in items) {
-            await _db.updateSyncItemStatus(
-              item.id,
-              'failed',
-              error: e.message,
+        if (user == null) {
+          debugPrint('[TurfScore][SYNC][RETURN] reason=no_authenticated_firebase_user');
+          return false;
+        }
+
+        final token = await user.getIdToken();
+        debugPrint('[TurfScore][AUTH] firebaseUser=true firebaseUid=${user.uid} tokenPresent=${token != null && token.isNotEmpty} tokenLength=${token?.length ?? 0}');
+
+        final client = SupabaseService.client;
+        if (client == null) {
+          debugPrint('[TurfScore][SYNC][RETURN] reason=client_unavailable');
+          return false;
+        }
+
+        final Map<String, dynamic> payload = jsonDecode(item.payloadJson);
+
+        // PHASE 13 — PROFILE SPECIAL HANDLING
+        if (item.entityType == 'profile') {
+          final profileStopwatch = Stopwatch()..start();
+          try {
+            debugPrint('[TurfScore][E2E_SYNC][START] phase=guest_migration entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc attempt=${item.attempts + 1}');
+            debugPrint('[TurfScore][CLOUD][REQUEST] table=profiles entityType=profile entityId=${item.entityId} operation=sync_user_identity_rpc payloadKeys=${payload.keys.toList()}');
+
+            final identityRepo = CloudIdentityRepository();
+            final result = await identityRepo.syncUserIdentity(
+              rawPhone: payload['phone_normalized'] as String?,
+              displayName: payload['display_name'] as String?,
             );
+            final success = result?.profileId.isNotEmpty ?? false;
+            profileStopwatch.stop();
+
+            debugPrint('[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc');
+            debugPrint('[TurfScore][CLOUD][SUCCESS] table=profiles entityType=profile entityId=${item.entityId}');
+            debugPrint('[TurfScore][QUEUE][COMPLETE] entityType=profile entityId=${item.entityId}');
+            return success;
+          } catch (e) {
+            profileStopwatch.stop();
+            String code = 'UNKNOWN';
+            String message = e.toString();
+            String details = 'NONE';
+            String hint = 'NONE';
+            if (e is PostgrestException) {
+              code = e.code ?? 'UNKNOWN';
+              message = e.message;
+              details = e.details?.toString() ?? 'NONE';
+              hint = e.hint?.toString() ?? 'NONE';
+            }
+
+            final errLower = message.toLowerCase();
+            final isNetworkError = errLower.contains('socketexception') ||
+                errLower.contains('failed host lookup') ||
+                errLower.contains('connection refused') ||
+                errLower.contains('connection reset') ||
+                errLower.contains('timed out') ||
+                errLower.contains('unreachable') ||
+                errLower.contains('clientexception') ||
+                errLower.contains('handshake') ||
+                errLower.contains('os error');
+
+            if (isNetworkError) {
+              debugPrint('[TurfScore][SYNC][NETWORK_ERROR] entityType=profile entityId=${item.entityId} attempt=${item.attempts + 1} networkError=true errorType=${e.runtimeType} message="$message"');
+            }
+
+            debugPrint('[TurfScore][E2E_SYNC][RESULT] status=ERROR entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc errorType=${e.runtimeType} errorCode=$code errorMessage="$message" errorDetails="$details" errorHint="$hint"');
+            debugPrint('[TurfScore][CLOUD][ERROR] table=profiles entityType=profile entityId=${item.entityId} operation=sync_user_identity_rpc code=$code message="$message" details="$details" hint="$hint"');
+            return false;
           }
         }
-      }
 
-      _state = SyncState.synced;
-    } catch (e) {
-      _state = SyncState.error;
-    } finally {
-      _isSyncing = false;
+        String tableName;
+        if (item.entityType == 'player') {
+          tableName = 'players';
+        } else if (item.entityType == 'team') {
+          tableName = 'teams';
+        } else if (item.entityType == 'team_player') {
+          tableName = 'team_players';
+        } else if (item.entityType == 'match' || item.entityType == 'match_end') {
+          tableName = 'matches';
+        } else if (item.entityType == 'innings' || item.entityType == 'innings_opening') {
+          tableName = 'innings';
+        } else if (item.entityType == 'match_player') {
+          tableName = 'match_players';
+        } else if (item.entityType == 'delivery') {
+          tableName = 'deliveries';
+        } else {
+          tableName = '${item.entityType}s';
+        }
+
+        // Diagnostic timing and host logging
+        final stopwatch = Stopwatch()..start();
+        final host = Uri.tryParse(SupabaseService.client?.rest.url ?? '')?.host ?? 'qhrelkrwaqubekbluqlv.supabase.co';
+        debugPrint('[TurfScore][CLOUD][REQUEST_BEGIN] host=$host table=$tableName entityId=${item.entityId} attempt=${item.attempts + 1}');
+
+        if (item.entityType == 'delivery' && item.id > 0) {
+          final claimed = await _db.updateDurableSyncItem(
+            item.id,
+            operation: item.operation,
+            payloadJson: item.payloadJson,
+            status: 'syncing',
+            lastAttemptAt: DateTime.now().millisecondsSinceEpoch,
+          );
+          if (claimed == 0) return true;
+        }
+
+        // PHASE 10 — VERIFY ACTUAL CLOUD OPERATION
+        debugPrint('[TurfScore][E2E_SYNC][START] phase=sync entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} attempt=${item.attempts + 1}');
+        debugPrint('[TurfScore][CLOUD][REQUEST] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} payloadKeys=${payload.keys.toList()}');
+
+        Future<void> performOperation() async {
+          if (item.operation == 'delete') {
+            if (item.entityType == 'delivery') {
+              // The RPC records the delete intent before considering the
+              // active row, so an upload which completes after this request
+              // cannot resurrect the delivery.
+              await client.rpc('tombstone_delivery_rpc', params: {
+                'p_delivery_id': item.entityId,
+                'p_match_id': item.matchId,
+              });
+            } else {
+              await client.from(tableName).update({
+                'deleted_at': DateTime.now().toIso8601String(),
+              }).eq('id', item.entityId);
+            }
+          } else {
+            if (item.entityType == 'delivery') {
+              final result = await client.rpc('upsert_delivery_event_rpc', params: {
+                'p_delivery': payload,
+              });
+              if (result is Map && result['status'] == 'tombstoned') {
+                debugPrint('[TurfScore][SYNC][DELIVERY_SUPERSEDED] operation=create');
+                throw const PostgrestException(
+                  code: '22000',
+                  message: 'Delivery is tombstoned',
+                );
+              }
+            } else if (item.entityType == 'match_end') {
+              await client.rpc('end_scoring_match_rpc', params: {
+                'p_end': payload,
+              });
+            } else if (item.entityType == 'innings_opening') {
+              await client.rpc('save_innings_opening_players_rpc', params: {
+                'p_setup': payload,
+              });
+            } else if (tableName == 'innings' && item.operation == 'create') {
+              // Seed new guest innings without overwriting existing cloud totals.
+              await client.from(tableName).upsert(payload, ignoreDuplicates: true);
+            } else if (tableName == 'match_players') {
+              await client.from(tableName).upsert(payload, onConflict: 'match_id,player_id');
+            } else if (tableName == 'team_players') {
+              await client.from(tableName).upsert(payload, onConflict: 'team_id,player_id');
+            } else {
+              await client.from(tableName).upsert(payload);
+            }
+          }
+        }
+
+        try {
+          await performOperation();
+          stopwatch.stop();
+
+          debugPrint('[TurfScore][CLOUD][REQUEST_END] table=$tableName entityId=${item.entityId} success=true elapsedMs=${stopwatch.elapsedMilliseconds}');
+          debugPrint('[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation}');
+          debugPrint('[TurfScore][CLOUD][SUCCESS] table=$tableName entityType=${item.entityType} entityId=${item.entityId}');
+          debugPrint('[TurfScore][QUEUE][COMPLETE] entityType=${item.entityType} entityId=${item.entityId}');
+
+          return true;
+        } catch (e) {
+          stopwatch.stop();
+          String code = 'UNKNOWN';
+          String message = e.toString();
+          String details = 'NONE';
+          String hint = 'NONE';
+          if (e is PostgrestException) {
+            code = e.code ?? 'UNKNOWN';
+            message = e.message;
+            details = e.details?.toString() ?? 'NONE';
+            hint = e.hint?.toString() ?? 'NONE';
+          }
+
+          if (item.entityType == 'delivery' &&
+              const {'23505', '23514', '22000'}.contains(code)) {
+            final kind = switch (code) {
+              '23505' => message.contains('uq_deliveries_active_position')
+                  ? 'active_position_conflict'
+                  : 'unique_constraint_conflict',
+              '22000' when message == 'Delivery is tombstoned' =>
+                'remote_tombstone',
+              '22000' when message == 'Match event order conflict' =>
+                'match_event_order_conflict',
+              '22000' => 'event_id_payload_conflict',
+              _ => 'invalid_delivery_sequence',
+            };
+            debugPrint('[TurfScore][SYNC][DELIVERY_CONFLICT] code=$code kind=$kind operation=${item.operation}');
+            throw Exception('Deterministic delivery conflict (code=$code, kind=$kind)');
+          }
+
+          final errStr = message.toLowerCase();
+          final isNetworkError = errStr.contains('socketexception') ||
+              errStr.contains('failed host lookup') ||
+              errStr.contains('connection refused') ||
+              errStr.contains('connection reset') ||
+              errStr.contains('timed out') ||
+              errStr.contains('unreachable') ||
+              errStr.contains('clientexception') ||
+              errStr.contains('handshake') ||
+              errStr.contains('os error');
+
+          debugPrint('[TurfScore][CLOUD][REQUEST_END] table=$tableName entityId=${item.entityId} success=false elapsedMs=${stopwatch.elapsedMilliseconds}');
+
+          if (isNetworkError) {
+            debugPrint('[TurfScore][SYNC][NETWORK_ERROR] entityType=${item.entityType} entityId=${item.entityId} attempt=${item.attempts + 1} networkError=true errorType=${e.runtimeType} message="$message"');
+            debugPrint('[TurfScore][CLOUD][NETWORK_FAILURE] host=$host table=$tableName entityId=${item.entityId} elapsedMs=${stopwatch.elapsedMilliseconds} error="$message"');
+          }
+
+          debugPrint('[TurfScore][E2E_SYNC][RESULT] status=ERROR entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} errorType=${e.runtimeType} errorCode=$code errorMessage="$message" errorDetails="$details" errorHint="$hint"');
+          debugPrint('[TurfScore][CLOUD][ERROR] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} code=$code message="$message" details="$details" hint="$hint"');
+
+          // Handle genuine JWT expiration (strictly excluding PostgreSQL 42501 permission denied)
+          final isPermissionDenied = errStr.contains('42501') || errStr.contains('permission denied');
+          final isJwtExpired = !isPermissionDenied && (errStr.contains('jwt expired') || (errStr.contains('401') && !errStr.contains('42501')));
+          if (isJwtExpired) {
+            debugPrint('[TurfScore][AUTH] JWT expiration caught for entity=${item.entityType}. Force-refreshing Firebase token once...');
+            try {
+              final fbUser = FirebaseAuth.instance.currentUser;
+              await fbUser?.getIdToken(true);
+              await performOperation();
+
+              debugPrint('[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation}');
+              debugPrint('[TurfScore][CLOUD][SUCCESS] table=$tableName entityType=${item.entityType} entityId=${item.entityId}');
+              debugPrint('[TurfScore][QUEUE][COMPLETE] entityType=${item.entityType} entityId=${item.entityId}');
+              return true;
+            } catch (retryErr) {
+              debugPrint('[TurfScore][AUTH] Token refresh retry failed: $retryErr');
+            }
+          }
+
+          final isDeterministic = code == '22P02' ||
+              code == '23502' ||
+              code == '23505' ||
+              errStr.contains('invalid input syntax') ||
+              errStr.contains('not_null_violation');
+          if (isDeterministic) {
+            throw Exception('Deterministic PostgreSQL failure (code=$code): $message');
+          }
+
+          return false;
+        }
+      },
+    );
+    await _persistWorkerState();
+  }
+
+  /// Helper for backward compatibility
+  Future<void> processPendingQueue() async {
+    await triggerSync(reason: 'processPendingQueue');
+  }
+
+  /// Enqueue operation helper
+  void enqueueOperation({
+    required String entityType,
+    required String entityId,
+    required String operation,
+    required String matchId,
+    required String payloadJson,
+    String? dependencyEntityType,
+    String? dependencyEntityId,
+  }) {
+    debugPrint('''[TurfScore][QUEUE][ADD]
+entityType=$entityType
+entityId=$entityId
+operation=$operation
+payload=$payloadJson''');
+
+    _engine.enqueueOperation(
+      entityType: entityType,
+      entityId: entityId,
+      operation: operation,
+      matchId: matchId,
+      payloadJson: payloadJson,
+      dependencyEntityType: dependencyEntityType,
+      dependencyEntityId: dependencyEntityId,
+    );
+    triggerSync(reason: 'enqueueOperation_$entityType');
+  }
+
+  /// User-friendly error message formatter
+  String getUserFacingErrorMessage() {
+    if (state == SyncState.offline || state == SyncState.error) {
+      return 'Your changes are safely saved on this device and will sync when possible.';
     }
+    return 'All changes synced.';
   }
 
   void dispose() {
     _connectivitySub?.cancel();
+    _engine.dispose();
   }
 }

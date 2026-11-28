@@ -52,9 +52,14 @@ yarn-error.log*
 !**/.env.example
 **/google-services.json
 **/GoogleService-Info.plist
+*serviceAccountKey*.json
+*service-account*.json
+firebase-admin-key*.json
+**/credentials.json
 
 # Miscellaneous generated files
 *.class
 *.log
 *.pyc
 *.swp
+

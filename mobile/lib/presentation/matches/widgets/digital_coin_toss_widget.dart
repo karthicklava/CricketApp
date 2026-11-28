@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../core/theme.dart';
 import 'turfscore_coin_widget.dart';
 
 /// Represents the data output from a completed Digital Coin Toss
@@ -206,12 +207,12 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: const BoxDecoration(
-                  color: Color(0xFFE8F5E9),
+                  color: AppColors.primaryTint,
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.replay_rounded,
-                  color: Color(0xFF0F5132),
+                  color: AppColors.primaryDark,
                   size: 26,
                 ),
               ),
@@ -244,7 +245,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF374151),
                           side: const BorderSide(color: Color(0xFFD1D5DB)),
-                          shape: const StadiumBorder(),
+                          shape: AppCtaStyle.shape,
                         ),
                         onPressed: () => Navigator.of(ctx).pop(false),
                         child: const Text(
@@ -263,9 +264,9 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                       height: 46,
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F5132),
+                          backgroundColor: AppColors.primaryDark,
                           foregroundColor: Colors.white,
-                          shape: const StadiumBorder(),
+                          shape: AppCtaStyle.shape,
                           elevation: 2,
                         ),
                         onPressed: () => Navigator.of(ctx).pop(true),
@@ -332,7 +333,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F5132),
+                  color: AppColors.primaryDark,
                   letterSpacing: 1.2,
                 ),
               ),
@@ -380,7 +381,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF0F5132),
+                      color: AppColors.primaryDark,
                     ),
                   ),
                   TextButton.icon(
@@ -399,7 +400,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F5132),
+                  color: AppColors.primaryDark,
                   letterSpacing: 1.2,
                 ),
               ),
@@ -440,21 +441,21 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE8F5E9),
+                  color: AppColors.primaryTint,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFFA5D6A7)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.stars, color: Color(0xFF0F5132), size: 18),
+                    const Icon(Icons.stars, color: AppColors.primaryDark, size: 18),
                     const SizedBox(width: 6),
                     Text(
                       '$callingTeamName called $_tossCall',
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F5132),
+                        color: AppColors.primaryDark,
                       ),
                     ),
                     if (!_hasCompletedToss && !_isFlipping) ...[
@@ -465,7 +466,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                           _notifyTossChanged();
                         },
                         child: const Icon(Icons.edit_outlined,
-                            size: 16, color: Color(0xFF0F5132)),
+                            size: 16, color: AppColors.primaryDark),
                       ),
                     ],
                   ],
@@ -482,21 +483,24 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                 child: AnimatedBuilder(
                   animation: _animController,
                   builder: (context, child) {
-                    final spinTurns = 4; // 4 full 3D flips
-                    final targetFaceAngle =
-                        (_coinResult == 'TAILS') ? math.pi : 0.0;
+                    final spinTurns = 5; // 5 full 3D flips
                     final currentRotationY =
-                        (_flipAnimation.value * spinTurns * 2 * math.pi) +
-                            (_flipAnimation.value * targetFaceAngle);
+                        _flipAnimation.value * spinTurns * 2 * math.pi;
                     final offsetY = _heightAnimation.value;
+
+                    // Bind display side directly to the resolved coin result
+                    final activeSide = _hasCompletedToss || _isFlipping
+                        ? (_coinResult ?? 'HEADS')
+                        : (_tossCall ?? 'HEADS');
 
                     return Transform.translate(
                       offset: Offset(0, offsetY),
                       child: TurfScoreCoinWidget(
-                        side: _coinResult ?? _tossCall ?? 'HEADS',
-                        size: 190,
-                        rotationY: _isFlipping ? currentRotationY : (_hasCompletedToss && _coinResult == 'TAILS' ? math.pi : 0),
-                        rotationX: math.sin(_animController.value * math.pi * 2) * 0.15,
+                        side: activeSide,
+                        size: 200,
+                        rotationY: _isFlipping ? currentRotationY : 0,
+                        rotationX:
+                            math.sin(_animController.value * math.pi * 2) * 0.12,
                         sheenProgress: _animController.value,
                       ),
                     );
@@ -510,7 +514,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
               if (!_hasCompletedToss && !_isFlipping) ...[
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0F5132),
+                    backgroundColor: AppColors.primaryDark,
                     foregroundColor: Colors.white,
                     minimumSize: const Size(double.infinity, 52),
                     elevation: 4,
@@ -540,7 +544,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F5132),
+                    color: AppColors.primaryDark,
                   ),
                 ),
               ] else if (_hasCompletedToss) ...[
@@ -582,7 +586,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                         padding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 6),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0F5132),
+                          color: AppColors.primaryDark,
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
@@ -606,7 +610,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF0F5132),
+                    color: AppColors.primaryDark,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -680,7 +684,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
-                                color: Color(0xFF0F5132),
+                                color: AppColors.primaryDark,
                               ),
                             ),
                           ),
@@ -723,7 +727,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                     Expanded(
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F5132),
+                          backgroundColor: AppColors.primaryDark,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           elevation: 2,
@@ -767,11 +771,11 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFE8F5E9) : Colors.white,
+          color: isSelected ? AppColors.primaryTint : Colors.white,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: isSelected
-                ? const Color(0xFF0F5132)
+                ? AppColors.primaryDark
                 : const Color(0xFFCBD5E1),
             width: isSelected ? 2 : 1,
           ),
@@ -780,7 +784,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
           children: [
             Icon(
               icon,
-              color: isSelected ? const Color(0xFF0F5132) : Colors.black54,
+              color: isSelected ? AppColors.primaryDark : Colors.black54,
               size: 28,
             ),
             const SizedBox(height: 8),
@@ -790,7 +794,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
-                color: isSelected ? const Color(0xFF0F5132) : Colors.black87,
+                color: isSelected ? AppColors.primaryDark : Colors.black87,
               ),
             ),
             if (subtitle != null) ...[
@@ -800,7 +804,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
                 style: TextStyle(
                   fontSize: 11,
                   color: isSelected
-                      ? const Color(0xFF0F5132).withAlpha(180)
+                      ? AppColors.primaryDark.withAlpha(180)
                       : Colors.grey.shade600,
                 ),
               ),
@@ -822,16 +826,16 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF0F5132) : Colors.white,
+          color: isSelected ? AppColors.primaryDark : Colors.white,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: isSelected ? const Color(0xFF0F5132) : Colors.grey.shade400,
+            color: isSelected ? AppColors.primaryDark : Colors.grey.shade400,
             width: 1.5,
           ),
           boxShadow: isSelected
               ? [
                   BoxShadow(
-                    color: const Color(0xFF0F5132).withAlpha(60),
+                    color: AppColors.primaryDark.withAlpha(60),
                     blurRadius: 6,
                     offset: const Offset(0, 3),
                   )
@@ -844,7 +848,7 @@ class _DigitalCoinTossWidgetState extends State<DigitalCoinTossWidget>
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w800,
-              color: isSelected ? Colors.white : const Color(0xFF0F5132),
+              color: isSelected ? Colors.white : AppColors.primaryDark,
               letterSpacing: 0.8,
             ),
           ),

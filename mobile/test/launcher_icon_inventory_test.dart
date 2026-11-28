@@ -90,7 +90,7 @@ void main() {
 
   test('native mappings use the same normalized names', () {
     final android = File(
-            'android/app/src/main/kotlin/com/example/cricket_scorer/MainActivity.kt')
+            'android/app/src/main/kotlin/com/cric/turf_score/MainActivity.kt')
         .readAsStringSync();
     expect(android, contains('MainActivityJersey'));
     expect(android, contains('for (number in 1..99)'));

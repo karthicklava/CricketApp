@@ -159,6 +159,32 @@ void main() {
       // Verify reset back to Who Will Call state
       expect(find.text('WHO WILL CALL?'), findsOneWidget);
     });
+
+    testWidgets('coin graphic side matches resolved toss result TAILS outcome', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: DigitalCoinTossWidget(
+              teamAId: teamAId,
+              teamAName: teamAName,
+              teamBId: teamBId,
+              teamBName: teamBName,
+              initialCallingTeamId: teamAId,
+              initialTossCall: 'HEADS',
+              initialCoinResult: 'TAILS',
+              initialTossWinnerId: teamBId,
+              initialTossDecision: 'BAT',
+            ),
+          ),
+        ),
+      );
+
+      final coinWidgetFinder = find.byType(TurfScoreCoinWidget);
+      expect(coinWidgetFinder, findsOneWidget);
+
+      final coinWidget = tester.widget<TurfScoreCoinWidget>(coinWidgetFinder);
+      expect(coinWidget.side, equals('TAILS'));
+    });
   });
 
   group('MatchState Digital Toss Serialization', () {

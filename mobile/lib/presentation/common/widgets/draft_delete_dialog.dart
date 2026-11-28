@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/theme.dart';
+
 Future<bool> showDeleteDraftConfirmationSheet(
   BuildContext context, {
   required String matchName,
@@ -84,13 +86,14 @@ Future<bool> showDeleteDraftConfirmationSheet(
                       style: OutlinedButton.styleFrom(
                         foregroundColor: const Color(0xFF374151),
                         side: const BorderSide(color: Color(0xFFE5E7EB)),
-                        shape: const StadiumBorder(),
+                        shape: AppCtaStyle.shape,
                         elevation: 0,
                       ),
                       onPressed: () => Navigator.of(ctx).pop(false),
                       child: const Text(
                         'Keep Draft',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 14),
                       ),
                     ),
                   ),
@@ -103,13 +106,14 @@ Future<bool> showDeleteDraftConfirmationSheet(
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFFDC2626),
                         foregroundColor: Colors.white,
-                        shape: const StadiumBorder(),
+                        shape: AppCtaStyle.shape,
                         elevation: 0,
                       ),
                       onPressed: () => Navigator.of(ctx).pop(true),
                       child: const Text(
                         'Delete',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14),
                       ),
                     ),
                   ),

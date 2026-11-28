@@ -27,6 +27,9 @@ class _CompletedMatchDetailsScreenState
   MatchState get matchState => widget.matchState;
 
   String _formatTossDetails(MatchState state) {
+    if (state.tossWinnerTeamId.isEmpty || state.tossDecision.isEmpty) {
+      return 'Toss details unavailable';
+    }
     final winnerName = state.tossWinnerTeamId == state.teamA.id
         ? state.teamA.name
         : (state.tossWinnerTeamId == state.teamB.id
@@ -40,7 +43,8 @@ class _CompletedMatchDetailsScreenState
           : (state.tossCallingTeamId == state.teamB.id
               ? state.teamB.name
               : winnerName);
-      text += ' ($callingName called ${state.tossCall} · Coin: ${state.coinResult})';
+      text +=
+          ' ($callingName called ${state.tossCall} · Coin: ${state.coinResult})';
     }
     return text;
   }
@@ -68,8 +72,7 @@ class _CompletedMatchDetailsScreenState
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-            '${matchState.teamA.shortName} vs ${matchState.teamB.shortName} Scorecard'),
+        title: const Text('Scorecard'),
         actions: [
           IconButton(
             icon: const Icon(Icons.picture_as_pdf),
@@ -96,10 +99,11 @@ class _CompletedMatchDetailsScreenState
         children: [
           // Header Winner Banner Card
           Card(
-            color: AppColors.primary,
+            color: AppColors.heroInk,
             child: Padding(
               padding: const EdgeInsets.all(16.0),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     '${matchState.teamA.name} vs ${matchState.teamB.name}',
@@ -124,7 +128,10 @@ class _CompletedMatchDetailsScreenState
                   const SizedBox(height: 4),
                   Text(
                     _formatTossDetails(matchState),
-                    style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w500),
+                    style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500),
                   ),
                   const SizedBox(height: 8),
                   if (res != null) ...[
@@ -132,7 +139,7 @@ class _CompletedMatchDetailsScreenState
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 6),
                       decoration: BoxDecoration(
-                          color: Colors.amber.shade800,
+                          color: Colors.white.withValues(alpha: 0.10),
                           borderRadius: BorderRadius.circular(8)),
                       child: Text(
                         res.resultString,
@@ -148,25 +155,17 @@ class _CompletedMatchDetailsScreenState
             ),
           ),
           const SizedBox(height: 16),
-          MatchAwardsSection(
-            awards: matchState.awards,
-            compact: true,
-            matchState: matchState,
-          ),
-          const SizedBox(height: 16),
-
           if (inn1 != null && inn2 != null) ...[
             SegmentedButton<int>(
+              showSelectedIcon: false,
               segments: [
                 ButtonSegment(
                   value: 0,
-                  label: Text(
-                      '${team1.shortName} ${inn1.totalRuns}/${inn1.totalWickets}'),
+                  label: Text('1st · ${inn1.totalRuns}/${inn1.totalWickets}'),
                 ),
                 ButtonSegment(
                   value: 1,
-                  label: Text(
-                      '${team2.shortName} ${inn2.totalRuns}/${inn2.totalWickets}'),
+                  label: Text('2nd · ${inn2.totalRuns}/${inn2.totalWickets}'),
                 ),
               ],
               selected: {_selectedInnings},
@@ -197,6 +196,15 @@ class _CompletedMatchDetailsScreenState
             ),
           const SizedBox(height: 24),
 
+          if (matchState.awards.isNotEmpty) ...[
+            MatchAwardsSection(
+              awards: matchState.awards,
+              compact: true,
+              matchState: matchState,
+            ),
+            const SizedBox(height: 16),
+          ],
+
           // Action Buttons Card
           Card(
             child: Padding(
@@ -205,13 +213,12 @@ class _CompletedMatchDetailsScreenState
                 children: [
                   SizedBox(
                     width: double.infinity,
-                    height: AppCtaStyle.height,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
                           foregroundColor: Colors.white),
                       icon: const Icon(Icons.picture_as_pdf),
-                      label: const Text('GENERATE & PREVIEW PDF SCORECARD',
+                      label: const Text('Preview PDF',
                           style: TextStyle(fontWeight: FontWeight.bold)),
                       onPressed: () {
                         context.push(
@@ -226,7 +233,7 @@ class _CompletedMatchDetailsScreenState
                         minimumSize:
                             const Size(double.infinity, AppCtaStyle.height)),
                     icon: const Icon(Icons.share),
-                    label: const Text('SHARE MATCH RESULT TEXT'),
+                    label: const Text('Share result'),
                     onPressed: () {
                       final text =
                           '${matchState.teamA.name} vs ${matchState.teamB.name}\n${res?.resultString ?? ""}\nGenerated by TurfScore';
@@ -282,7 +289,7 @@ class _CompletedMatchDetailsScreenState
             const SizedBox(height: 4),
             Text(
                 'Score: ${innings.totalRuns}/${innings.totalWickets} in ${innings.oversFormatted} ov${innings.completionReason == 'All Out' ? ' - All Out' : ''} (CRR: ${innings.runRate.toStringAsFixed(2)})',
-                style: const TextStyle(color: Colors.grey, fontSize: 13)),
+                style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
             const Divider(height: 20),
             const Text('Batting Scorecard',
                 style: TextStyle(fontWeight: FontWeight.bold)),

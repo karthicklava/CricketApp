@@ -95,8 +95,43 @@ void main() {
     );
     await repository.persistManualEnd(engine.state);
     await repository.persistManualEnd(engine.state);
-    expect(await database.getPendingSyncItems(), hasLength(1));
+    final pending = (await database.getPendingSyncItems()).single;
+    expect(pending.entityType, 'match_end');
+    expect(pending.dependencyEntityId, engine.state.matchId);
+    expect(pending.payloadJson, contains('"status":"noResult"'));
+    expect(pending.payloadJson, contains('"delivery_ids"'));
     expect(
         await database.select(database.scoringAuditTable).get(), hasLength(1));
   });
+  test('recovers the rejected delivery-shaped end from its saved snapshot',
+      () async {
+    final engine = scoring();
+    engine.endMatchManually(
+      outcome: MatchEndOutcome.abandoned,
+      reason: MatchEndReason.timeLimit,
+      reasonText: 'Time Limit',
+      endedBy: 'device',
+    );
+    await repository.persistManualEnd(engine.state);
+    final pending = (await database.getPendingSyncItems()).single;
+    final audit = (await database.select(database.scoringAuditTable).get()).single;
+    await (database.update(database.syncQueueTable)
+          ..where((row) => row.id.equals(pending.id)))
+        .write(SyncQueueTableCompanion(
+          entityType: const Value('delivery'),
+          entityId: const Value(''),
+          payloadJson: Value(audit.payloadJson),
+          status: const Value('permanent_failure'),
+          attempts: const Value(4),
+        ));
+
+    expect(await database.recoverLegacyManualMatchEnds(), 1);
+    expect(await database.recoverLegacyManualMatchEnds(), 0);
+    final recovered = (await database.getPendingSyncItems()).single;
+    expect(recovered.id, pending.id);
+    expect(recovered.entityType, 'match_end');
+    expect(recovered.payloadJson, pending.payloadJson);
+    expect(recovered.attempts, 0);
+  });
+
 }

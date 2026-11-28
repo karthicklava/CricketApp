@@ -969,11 +969,10 @@ class CricketScoringEngine {
       return lastEvent;
     }
 
-    final remainingEvents = List<DeliveryEvent>.from(_state.events)
-      ..removeLast();
-
-    // Replay all remaining events from initial state
-    _rebuildStateFromEvents(remainingEvents);
+    // A restarted engine has no in-memory undo snapshots. The last event
+    // carries the pre-delivery batters, bowler and over, including transitions
+    // that cannot be replayed from a list of delivery outcomes alone.
+    _undoRestoredDelivery(lastEvent);
 
     return lastEvent;
   }
@@ -1053,66 +1052,72 @@ class CricketScoringEngine {
     _state = _state.copyWith(innings: innings);
   }
 
-  /// Rebuilds match state by replaying an event sequence
-  void _rebuildStateFromEvents(List<DeliveryEvent> events) {
-    if (events.isEmpty) {
-      final initialInnings = _state.innings.first.copyWith(
-        totalRuns: 0,
-        totalWickets: 0,
-        legalBallsBowled: 0,
-        isCompleted: false,
-        completionReason: null,
-      );
-      _state = _state.copyWith(
-        events: const [],
-        currentInningsIndex: 0,
-        innings: [initialInnings],
-        status: MatchStatus.live,
-        result: null,
-      );
-      return;
-    }
-
-    final firstInnings = _state.innings.first;
-    final baseInnings = InningsState(
-      inningsId: firstInnings.inningsId,
-      battingTeamId: firstInnings.battingTeamId,
-      bowlingTeamId: firstInnings.bowlingTeamId,
-      inningsNumber: 1,
-      strikerId: events.first.strikerId,
-      nonStrikerId: events.first.nonStrikerId,
-      currentBowlerId: events.first.bowlerId,
-      activeOverId: '${firstInnings.inningsId}_over_0',
-      playingMemberCountSnapshot: firstInnings.playingMemberCountSnapshot,
-      maximumWickets: firstInnings.maximumWickets,
+  void _undoRestoredDelivery(DeliveryEvent event) {
+    final index = _state.innings.indexWhere(
+      (innings) => innings.inningsId == event.inningsId,
     );
+    if (index < 0) throw StateError('Delivery has no matching innings.');
+
+    final remaining = _state.events.sublist(0, _state.events.length - 1);
+    final innings = _state.innings.take(index + 1).toList();
+    final active = innings[index];
+    final wicket = event.wicket;
+    final countedWicket =
+        wicket != null && WicketHandler.countsAsTeamWicket(wicket.type);
+    final overId = '${event.inningsId}_over_${event.overNumber}';
+    final previousOver = remaining
+        .where((delivery) =>
+            delivery.inningsId == event.inningsId &&
+            delivery.overNumber == event.overNumber - 1)
+        .lastOrNull;
+    final battingOrder = _reconstructBattingOrder(
+      _state.copyWith(events: remaining),
+      active.copyWith(
+          strikerId: event.strikerId, nonStrikerId: event.nonStrikerId),
+    );
+    innings[index] = active.copyWith(
+      totalRuns: active.totalRuns - event.totalRuns,
+      totalWickets: active.totalWickets - (countedWicket ? 1 : 0),
+      legalBallsBowled: active.legalBallsBowled - (event.isLegal ? 1 : 0),
+      strikerId: event.strikerId,
+      nonStrikerId: event.nonStrikerId,
+      currentBowlerId: event.bowlerId,
+      previousBowlerId: previousOver?.bowlerId,
+      previousOverBowlerId: previousOver?.bowlerId,
+      activeOverId: overId,
+      nextOverNumber: event.overNumber,
+      flowState: InningsFlowState.scoring,
+      isCompleted: false,
+      clearCompletionReason: true,
+      battingOrder: battingOrder,
+    );
+
+    final segments = _state.bowlingSegments
+        .where((segment) =>
+            segment.startSequence <= event.eventSequence &&
+            (segment.inningsId != event.inningsId ||
+                segment.overNumber <= event.overNumber))
+        .toList();
+    final segmentIndex = segments.lastIndexWhere((segment) =>
+        segment.overId == overId && segment.bowlerId == event.bowlerId);
+    if (segmentIndex >= 0) {
+      final segment = segments[segmentIndex];
+      segments[segmentIndex] = segment.copyWith(
+        clearEndSequence: true,
+        legalBallsBowled: segment.legalBallsBowled - (event.isLegal ? 1 : 0),
+      );
+    }
 
     _state = _state.copyWith(
-      events: [],
-      currentInningsIndex: 0,
-      innings: [baseInnings],
+      events: remaining,
+      innings: innings,
+      currentInningsIndex: index,
       status: MatchStatus.live,
-      result: null,
+      clearResult: true,
+      clearManualEnd: true,
+      awards: const [],
+      bowlingSegments: segments,
     );
-
-    for (final ev in events) {
-      recordDelivery(
-        eventId: ev.eventId,
-        scorerDeviceId: ev.scorerDeviceId,
-        runsBatter: ev.runsBatter,
-        extrasType: ev.extrasType,
-        extrasRuns: ev.extrasRuns,
-        wideRuns: ev.wideRuns,
-        additionalWideRuns: ev.additionalWideRuns,
-        noBallRuns: ev.noBallRuns,
-        byeRuns: ev.byeRuns,
-        legByeRuns: ev.legByeRuns,
-        penaltyRuns: ev.penaltyRuns,
-        isBoundaryFour: ev.isBoundaryFour,
-        isBoundarySix: ev.isBoundarySix,
-        wicket: ev.wicket,
-      );
-    }
   }
 
   /// Calculates final match result when 2nd innings completes

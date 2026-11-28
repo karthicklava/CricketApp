@@ -1,3 +1,4 @@
+import '../../../core/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import '../../common/widgets/live_match_header.dart';
@@ -79,7 +80,7 @@ class ScoreSummaryCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
           gradient: const LinearGradient(
-            colors: [Color(0xFF0F5132), Color(0xFF198754)],
+            colors: [AppColors.heroInk, AppColors.primaryDark],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),

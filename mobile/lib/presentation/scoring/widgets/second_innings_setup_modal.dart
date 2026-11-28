@@ -93,7 +93,7 @@ class _SecondInningsSetupModalState extends State<SecondInningsSetupModal> {
           child: Container(
             height: screenHeight * .9,
             decoration: const BoxDecoration(
-              color: Color(0xFFF8FAF9),
+              color: AppColors.background,
               borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
             ),
             clipBehavior: Clip.antiAlias,
@@ -111,7 +111,7 @@ class _SecondInningsSetupModalState extends State<SecondInningsSetupModal> {
                             width: 42,
                             height: 4,
                             decoration: BoxDecoration(
-                              color: const Color(0xFFD5DDDA),
+                              color: AppColors.outline,
                               borderRadius: BorderRadius.circular(99),
                             ),
                           ),
@@ -270,11 +270,11 @@ class _SecondInningsSetupModalState extends State<SecondInningsSetupModal> {
             fillColor: Colors.white,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: Color(0xFFDCE4E1)),
+              borderSide: const BorderSide(color: AppColors.outline),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: Color(0xFFDCE4E1)),
+              borderSide: const BorderSide(color: AppColors.outline),
             ),
           ),
           items: players
@@ -349,7 +349,7 @@ class _SuccessIcon extends StatelessWidget {
         width: 46,
         height: 46,
         decoration: const BoxDecoration(
-          color: Color(0xFFE3F3EC),
+          color: AppColors.primaryTint,
           shape: BoxShape.circle,
         ),
         child: const Icon(Icons.sports_cricket, color: AppColors.primary),
@@ -376,7 +376,7 @@ class _InningsSummaryCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFDDE7E3)),
+          border: Border.all(color: AppColors.outline),
         ),
         child: Row(
           children: [
@@ -529,7 +529,7 @@ class _ActionFooter extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
         decoration: const BoxDecoration(
           color: Colors.white,
-          border: Border(top: BorderSide(color: Color(0xFFE2E8E5))),
+          border: Border(top: BorderSide(color: AppColors.outline)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

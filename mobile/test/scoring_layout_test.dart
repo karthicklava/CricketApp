@@ -1,3 +1,4 @@
+import 'package:cricket_scorer/presentation/common/widgets/live_match_header.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,13 @@ void main() {
     shortName: 'BET',
     players: [Player(id: 'b1', name: 'Arjun')],
   );
+
+  test('duplicate short codes use the full team names', () {
+    const first = Team(id: 'first', name: 'Team 1', shortName: 'TEA', players: []);
+    const second = Team(id: 'second', name: 'Team 2', shortName: 'tea', players: []);
+    expect(matchTeamLabel(first, second), 'Team 1');
+    expect(matchTeamLabel(second, first), 'Team 2');
+  });
 
   testWidgets('summary identifies batting, bowling and innings teams',
       (tester) async {

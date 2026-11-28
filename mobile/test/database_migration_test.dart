@@ -36,7 +36,7 @@ void main() {
       await db.close();
     });
 
-    test('Scenario 2: Migration from schema version 16 to 18 succeeds and preserves existing data', () async {
+    test('Scenario 2: Migration from schema version 16 to 19 succeeds and preserves existing data', () async {
       final executor = NativeDatabase.memory();
       await executor.ensureOpen(_TestQueryUser());
 
@@ -112,7 +112,7 @@ void main() {
       await executor.runCustom('PRAGMA user_version = 16;');
 
       final db = AppDatabase.forTesting(executor);
-      await db.migration.onUpgrade(db.createMigrator(), 16, 18);
+      await db.migration.onUpgrade(db.createMigrator(), 16, 19);
 
       final teams = await db.getAllTeams();
       expect(teams.length, equals(1));
@@ -154,7 +154,7 @@ void main() {
       final db = AppDatabase.forTesting(executor);
 
       // Must complete migration without throwing duplicate column exception
-      await db.migration.onUpgrade(db.createMigrator(), 16, 18);
+      await db.migration.onUpgrade(db.createMigrator(), 16, 19);
       await db.getAllMatches();
 
       final rows = await db.customSelect('PRAGMA table_info(matches_table)').get();

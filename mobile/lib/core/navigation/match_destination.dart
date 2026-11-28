@@ -119,6 +119,13 @@ class MatchDestinationResolver {
     if (battingTeam == null || bowlingTeam == null) {
       return 'The batting or bowling team is missing.';
     }
+    if (innings.strikerId.isEmpty &&
+        innings.nonStrikerId.isEmpty &&
+        innings.currentBowlerId == null &&
+        !state.events.any((event) => event.inningsId == innings.inningsId)) {
+      return 'The saved copy is missing the opening batters and bowler. '
+          'Open this match on the device where scoring started.';
+    }
     if (!battingTeam.players.any((p) => p.id == innings.strikerId)) {
       return 'The current striker is missing from the batting squad.';
     }

@@ -26,28 +26,30 @@ class AppCard extends StatelessWidget {
       margin: margin,
       decoration: BoxDecoration(
         color: color ?? Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.outline),
         boxShadow: elevated
             ? const [
                 BoxShadow(
-                  color: Color(0x0A132A22),
+                  color: Color(0x08172646),
                   blurRadius: 18,
                   offset: Offset(0, 6),
                 ),
               ]
             : null,
       ),
-      child: onTap == null
-          ? content
-          : Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null
+            ? content
+            : InkWell(
+                borderRadius: BorderRadius.circular(14),
                 onTap: onTap,
                 child: content,
               ),
-            ),
+      ),
     );
   }
 }
@@ -157,11 +159,11 @@ class ScoreButton extends StatelessWidget {
         style: ElevatedButton.styleFrom(
           elevation: 0,
           padding: EdgeInsets.zero,
-          minimumSize: const Size(52, 52),
+          minimumSize: const Size(0, AppCtaStyle.height),
           backgroundColor: backgroundColor ?? Colors.white,
           foregroundColor: foregroundColor ?? AppColors.textPrimary,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppCtaStyle.radius),
             side: const BorderSide(color: AppColors.outline),
           ),
         ),
@@ -226,7 +228,7 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (foreground, background) = switch (tone) {
-      StatusBadgeTone.success => (AppColors.primary, const Color(0xFFE1F2EC)),
+      StatusBadgeTone.success => (AppColors.primary, AppColors.primaryTint),
       StatusBadgeTone.warning => (
           const Color(0xFF8A5A00),
           const Color(0xFFFFF3D5)
@@ -271,6 +273,7 @@ class EmptyStateWidget extends StatelessWidget {
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final IconData actionIcon;
 
   const EmptyStateWidget({
     super.key,
@@ -279,6 +282,7 @@ class EmptyStateWidget extends StatelessWidget {
     required this.message,
     this.actionLabel,
     this.onAction,
+    this.actionIcon = Icons.add_rounded,
   });
 
   @override
@@ -294,7 +298,7 @@ class EmptyStateWidget extends StatelessWidget {
                   width: 76,
                   height: 76,
                   decoration: const BoxDecoration(
-                    color: Color(0xFFE1F2EC),
+                    color: AppColors.primaryTint,
                     shape: BoxShape.circle,
                   ),
                   child: Icon(icon, size: 34, color: AppColors.primary),
@@ -321,7 +325,7 @@ class EmptyStateWidget extends StatelessWidget {
                   PrimaryButton(
                     label: actionLabel!,
                     onPressed: onAction,
-                    icon: Icons.add_rounded,
+                    icon: actionIcon,
                     expanded: false,
                   ),
                 ],
@@ -350,7 +354,7 @@ class PremiumBottomNavigation extends StatelessWidget {
             borderRadius: BorderRadius.circular(22),
             boxShadow: const [
               BoxShadow(
-                color: Color(0x1813212B),
+                color: Color(0x11172646),
                 blurRadius: 24,
                 offset: Offset(0, 8),
               ),

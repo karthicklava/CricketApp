@@ -19,7 +19,7 @@ class DashboardSectionTitle extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: const BoxDecoration(
-              color: Color(0xFFE1F2EC),
+              color: AppColors.primaryTint,
               shape: BoxShape.circle,
             ),
             child: Icon(icon, color: AppColors.primary, size: 20),
@@ -860,7 +860,7 @@ class EmptyStateCard extends StatelessWidget {
               width: 46,
               height: 46,
               decoration: const BoxDecoration(
-                color: Color(0xFFE1F2EC),
+                color: AppColors.primaryTint,
                 shape: BoxShape.circle,
               ),
               child: Icon(icon, color: AppColors.primary, size: 22),

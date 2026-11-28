@@ -137,20 +137,11 @@ class _CreateTeamScreenState extends ConsumerState<CreateTeamScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Team General Information',
-                      style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary),
-                    ),
-                    const SizedBox(height: 16),
                     TextFormField(
                       controller: _nameController,
                       decoration: const InputDecoration(
                         labelText: 'Team Name *',
                         hintText: 'e.g. Royal Challengers',
-                        border: OutlineInputBorder(),
                       ),
                       validator: (value) {
                         if (value == null || value.trim().isEmpty) {
@@ -165,48 +156,60 @@ class _CreateTeamScreenState extends ConsumerState<CreateTeamScreen> {
                       decoration: const InputDecoration(
                         labelText: 'City / Location (Optional)',
                         hintText: 'e.g. Bangalore',
-                        border: OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 24),
-                    const Text('Team Theme Colour',
+                    const Text('Team badge colour',
                         style: TextStyle(fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     Wrap(
-                      spacing: 12,
-                      children: [
-                        '#0F5132',
-                        '#DC3545',
-                        '#0D6EFD',
-                        '#6F42C1',
-                        '#FFC107',
-                        '#FD7E14'
-                      ].map((colorStr) {
-                        final color = Color(
-                            int.parse(colorStr.replaceFirst('#', '0xFF')));
-                        return GestureDetector(
-                          onTap: () =>
-                              setState(() => _selectedColor = colorStr),
-                          child: CircleAvatar(
-                            backgroundColor: color,
-                            radius: 20,
-                            child: _selectedColor == colorStr
-                                ? const Icon(Icons.check,
-                                    color: Colors.white, size: 22)
-                                : null,
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: const {
+                        '#0F5132': 'Forest',
+                        '#DC3545': 'Red',
+                        '#0D6EFD': 'Blue',
+                        '#6F42C1': 'Purple',
+                        '#FFC107': 'Gold',
+                        '#FD7E14': 'Orange',
+                      }.entries.map((entry) {
+                        final colour = Color(
+                            int.parse(entry.key.substring(1), radix: 16) |
+                                0xFF000000);
+                        final selected = _selectedColor == entry.key;
+                        return Semantics(
+                          selected: selected,
+                          child: IconButton(
+                            tooltip: entry.value,
+                            onPressed: () =>
+                                setState(() => _selectedColor = entry.key),
+                            constraints: const BoxConstraints.tightFor(
+                                width: 48, height: 48),
+                            icon: CircleAvatar(
+                              backgroundColor: colour,
+                              foregroundColor:
+                                  ThemeData.estimateBrightnessForColor(
+                                              colour) ==
+                                          Brightness.dark
+                                      ? Colors.white
+                                      : AppColors.textPrimary,
+                              radius: 15,
+                              child: selected
+                                  ? const Icon(Icons.check, size: 16)
+                                  : null,
+                            ),
                           ),
                         );
                       }).toList(),
                     ),
-                    const SizedBox(height: 40),
+                    const SizedBox(height: 24),
 
                     // Actions
                     SizedBox(
                       width: double.infinity,
-                      height: AppCtaStyle.height,
                       child: ElevatedButton.icon(
                         icon: const Icon(Icons.group_add),
-                        label: const Text('SAVE & ADD PLAYERS',
+                        label: const Text('Save and add players',
                             style: TextStyle(fontWeight: FontWeight.bold)),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
@@ -218,20 +221,12 @@ class _CreateTeamScreenState extends ConsumerState<CreateTeamScreen> {
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
-                      height: AppCtaStyle.height,
                       child: OutlinedButton(
                         onPressed: () => _saveTeam(false),
-                        child: const Text('SAVE TEAM ONLY'),
+                        child: const Text('Save team only'),
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Center(
-                      child: TextButton(
-                        onPressed: () => context.pop(),
-                        child: const Text('Cancel',
-                            style: TextStyle(color: Colors.grey)),
-                      ),
-                    ),
                   ],
                 ),
               ),

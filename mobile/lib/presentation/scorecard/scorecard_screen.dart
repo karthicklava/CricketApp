@@ -8,17 +8,24 @@ import 'widgets/scorecard_dashboard_widgets.dart';
 import 'widgets/responsive_scorecard_tables.dart';
 import '../common/widgets/live_match_header.dart';
 import '../common/widgets/sports_ui.dart';
+import '../../core/services/analytics_service.dart';
 
 class ScorecardScreen extends StatefulWidget {
   final CricketScoringEngine engine;
+  final VoidCallback? onResumeScoring;
 
-  const ScorecardScreen({super.key, required this.engine});
+  const ScorecardScreen({super.key, required this.engine, this.onResumeScoring});
 
   @override
   State<ScorecardScreen> createState() => _ScorecardScreenState();
 }
 
 class _ScorecardScreenState extends State<ScorecardScreen> {
+  @override
+  void initState() {
+    super.initState();
+    AnalyticsService.logScorecardViewed(matchId: widget.engine.state.matchId);
+  }
   @override
   Widget build(BuildContext context) {
     final engine = widget.engine;
@@ -38,7 +45,15 @@ class _ScorecardScreenState extends State<ScorecardScreen> {
             icon: const Icon(Icons.arrow_back),
             onPressed: () => _leaveScorecard(context, state),
           ),
-          title: Text('${state.teamA.shortName} vs ${state.teamB.shortName}'),
+          title: Text('${state.teamA.shortName} vs ${state.teamB.shortName}',
+            overflow: TextOverflow.ellipsis),
+          actions: [
+            if (widget.onResumeScoring != null)
+              TextButton(
+                onPressed: widget.onResumeScoring,
+                child: const Text('Resume scoring'),
+              ),
+          ],
         ),
         body: SelectionArea(
           child: ListView(

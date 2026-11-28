@@ -26,6 +26,13 @@ enum LiveMatchCardVariant {
 
 enum MatchConnectionState { online, savedOffline }
 
+String matchTeamLabel(Team team, Team opponent) {
+  final code = team.shortName.trim();
+  return code.isEmpty || code.toLowerCase() == opponent.shortName.trim().toLowerCase()
+      ? team.name
+      : code;
+}
+
 class LiveMatchSummaryCard extends StatelessWidget {
   const LiveMatchSummaryCard({
     super.key,
@@ -87,8 +94,8 @@ class LiveMatchSummaryCard extends StatelessWidget {
         state.status == MatchStatus.noResult;
     return LiveMatchSummaryCard(
       key: key,
-      battingTeamName: batting.shortName,
-      bowlingTeamName: bowling.shortName,
+      battingTeamName: matchTeamLabel(batting, bowling),
+      bowlingTeamName: matchTeamLabel(bowling, batting),
       inningsNumber: innings.inningsNumber,
       score: '${innings.totalRuns}/${innings.totalWickets}',
       overs: innings.oversFormatted,
@@ -139,7 +146,7 @@ class LiveMatchSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = darkSurface ? Colors.white : AppColors.textPrimary;
     final secondary = darkSurface ? Colors.white70 : AppColors.textSecondary;
-    final accent = darkSurface ? AppColors.accent : AppColors.primary;
+    final accent = darkSurface ? AppColors.heroAccent : AppColors.primary;
     final chase = !isCompleted && target != null;
     final semantics = isCompleted
         ? '$battingTeamName versus $bowlingTeamName. Match completed. Score $score after $overs overs. ${resultText ?? ''}'
@@ -359,7 +366,7 @@ class _LiveMatchStatusBadgeState extends State<LiveMatchStatusBadge>
           height: 26,
           padding: const EdgeInsets.symmetric(horizontal: 9),
           decoration: BoxDecoration(
-            color: const Color(0xFFE53935),
+            color: AppColors.wicketRed,
             borderRadius: BorderRadius.circular(999),
             boxShadow: const [
               BoxShadow(
@@ -499,7 +506,7 @@ class ScorecardMatchHeader extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: AppColors.accent,
+                  color: AppColors.heroAccent,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
@@ -545,7 +552,7 @@ class ScorecardMatchHeader extends StatelessWidget {
             Text(
               _resultText,
               style: const TextStyle(
-                color: AppColors.accent,
+                color: AppColors.heroAccent,
                 fontSize: 18,
                 fontWeight: FontWeight.w900,
               ),
@@ -660,8 +667,8 @@ class LiveMatchHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => LiveMatchSummaryCard(
-        battingTeamName: battingTeam.shortName,
-        bowlingTeamName: bowlingTeam.shortName,
+        battingTeamName: matchTeamLabel(battingTeam, bowlingTeam),
+        bowlingTeamName: matchTeamLabel(bowlingTeam, battingTeam),
         inningsNumber: inningsNumber,
         score: currentScore,
         overs: overs,

@@ -101,6 +101,7 @@ class InningsState {
     int? targetRuns,
     bool? isCompleted,
     String? completionReason,
+    bool clearCompletionReason = false,
     int? playingMemberCountSnapshot,
     int? maximumWickets,
     List<String>? battingOrder,
@@ -125,7 +126,9 @@ class InningsState {
       flowState: flowState ?? this.flowState,
       targetRuns: targetRuns ?? this.targetRuns,
       isCompleted: isCompleted ?? this.isCompleted,
-      completionReason: completionReason ?? this.completionReason,
+      completionReason: clearCompletionReason
+          ? null
+          : completionReason ?? this.completionReason,
       playingMemberCountSnapshot:
           playingMemberCountSnapshot ?? this.playingMemberCountSnapshot,
       maximumWickets: maximumWickets ?? this.maximumWickets,

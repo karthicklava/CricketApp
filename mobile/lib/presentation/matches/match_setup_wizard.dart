@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import '../../data/repositories/team_repository.dart';
 import '../../data/repositories/match_repository.dart';
@@ -15,6 +16,7 @@ import '../../core/navigation/match_destination.dart';
 import '../../core/utils/player_sorting.dart';
 import '../common/widgets/draft_delete_dialog.dart';
 import 'widgets/digital_coin_toss_widget.dart';
+import '../../core/services/analytics_service.dart';
 
 class MatchSetupWizard extends ConsumerStatefulWidget {
   final String? preselectTeamId;
@@ -69,7 +71,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
   bool _loadingTeamAPlayers = false;
   bool _loadingTeamBPlayers = false;
   late final String _draftMatchId =
-      widget.draftId ?? 'draft_${DateTime.now().millisecondsSinceEpoch}';
+      widget.draftId ?? const Uuid().v4();
   int get _minimumPlayersRequired => 2;
 
   // Step 4: Toss
@@ -146,6 +148,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
           .read(matchRepositoryProvider)
           .getMatchRecord(widget.draftId!);
       if (draft?.setupDraftJson != null) {
+        AnalyticsService.logDraftResumed();
         final data = jsonDecode(draft!.setupDraftJson!) as Map<String, dynamic>;
         final matchingA =
             teams.where((team) => team.id == data['teamAId']).toList();
@@ -768,14 +771,14 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
       appBar: AppBar(
         title: const Text('Match Setup'),
         actions: [
-          TextButton(
-            onPressed: () => _persistDraft(exitAfterSave: true),
-            child:
-                const Text('Save Draft', style: TextStyle(color: Colors.white)),
-          ),
+          if (_currentStep > 0)
+            TextButton(
+              onPressed: () => _persistDraft(exitAfterSave: true),
+              child: const Text('Save Draft'),
+            ),
           if (widget.draftId != null)
             IconButton(
-              icon: const Icon(Icons.delete_outline, color: Colors.white),
+              icon: const Icon(Icons.delete_outline, color: AppColors.wicketRed),
               tooltip: 'Delete Draft',
               onPressed: _confirmAndDeleteDraft,
             ),
@@ -1122,7 +1125,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     final missingCount =
         (_minimumPlayersRequired - players.length).clamp(0, 999);
     return Card(
-      color: issue == null ? Colors.green.shade50 : Colors.orange.shade50,
+      color: issue == null ? AppColors.background : Colors.orange.shade50,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -1132,7 +1135,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
               children: [
                 Icon(
                   issue == null ? Icons.check_circle : Icons.warning_amber,
-                  color: issue == null ? Colors.green.shade700 : Colors.orange,
+                  color: issue == null ? AppColors.primaryDark : Colors.orange,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -1154,7 +1157,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     color: issue == null
-                        ? Colors.green.shade800
+                        ? AppColors.primaryDark
                         : Colors.orange.shade900,
                   ),
                 ),
@@ -1489,7 +1492,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         Container(
           width: double.infinity,
           color:
-              readiness.isValid ? Colors.green.shade50 : Colors.orange.shade50,
+              readiness.isValid ? AppColors.background : Colors.orange.shade50,
           padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1503,7 +1506,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
                                 : Icons.warning_amber,
                             size: 16,
                             color: item.isValid
-                                ? Colors.green.shade700
+                                ? AppColors.primaryDark
                                 : Colors.orange.shade800),
                         const SizedBox(width: 6),
                         Expanded(
@@ -1542,7 +1545,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           constraints: const BoxConstraints(minHeight: 62),
-          color: isSelected ? const Color(0xFFF0F9F5) : Colors.white,
+          color: isSelected ? AppColors.primaryTint : Colors.white,
           padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
           child: Row(children: [
             Checkbox(
@@ -2188,7 +2191,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: _reviewIsReady
-                    ? const Color(0xFFE4F5EE)
+                    ? AppColors.primaryTint
                     : const Color(0xFFFFF4E5),
                 borderRadius: BorderRadius.circular(16),
               ),
@@ -2422,7 +2425,7 @@ class _ReviewFact extends StatelessWidget {
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: const Color(0xFFE4F5EE),
+              color: AppColors.primaryTint,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(icon, size: 19, color: AppColors.primary),
@@ -2463,7 +2466,7 @@ class _ReviewTeamCard extends StatelessWidget {
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             CircleAvatar(
-              backgroundColor: const Color(0xFFE4F5EE),
+              backgroundColor: AppColors.primaryTint,
               foregroundColor: AppColors.primary,
               child: Text(
                 (team?.shortName.isNotEmpty ?? false)
@@ -2579,10 +2582,10 @@ class _ReviewValidationChip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: valid ? const Color(0xFFE4F5EE) : const Color(0xFFFFE9E5),
+          color: valid ? AppColors.primaryTint : const Color(0xFFFFE9E5),
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: valid ? const Color(0xFFB9E3D1) : const Color(0xFFF2B8AE),
+            color: valid ? AppColors.outline : const Color(0xFFF2B8AE),
           ),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -2616,10 +2619,10 @@ class _SquadStatusBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: isReady ? Colors.green.shade50 : Colors.orange.shade50,
+          color: isReady ? AppColors.background : Colors.orange.shade50,
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: isReady ? Colors.green.shade300 : Colors.orange.shade300,
+            color: isReady ? AppColors.outline : Colors.orange.shade300,
           ),
         ),
         child: Text(
@@ -2627,7 +2630,7 @@ class _SquadStatusBadge extends StatelessWidget {
           style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.w800,
-            color: isReady ? Colors.green.shade800 : Colors.orange.shade900,
+            color: isReady ? AppColors.primaryDark : Colors.orange.shade900,
           ),
         ),
       );

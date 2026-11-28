@@ -1,6 +1,8 @@
+import '../common/widgets/live_match_header.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'widgets/score_summary_card.dart';
 import 'widgets/scoring_action_grid.dart';
@@ -125,7 +127,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     late DeliveryEvent event;
     setState(() {
       event = _engine.recordDelivery(
-        eventId: DateTime.now().microsecondsSinceEpoch.toString(),
+        eventId: const Uuid().v4(),
         scorerDeviceId: widget.deviceId,
         runsBatter: runs,
         isBoundaryFour: runs == 4,
@@ -177,7 +179,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
       late DeliveryEvent event;
       setState(() {
         event = _engine.recordDelivery(
-          eventId: DateTime.now().microsecondsSinceEpoch.toString(),
+          eventId: const Uuid().v4(),
           scorerDeviceId: widget.deviceId,
           extrasType: type,
           runsBatter: batterRuns,
@@ -243,7 +245,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
           if (!_ensureCanScore()) return;
           setState(() {
             confirmedEvent = _engine.recordDelivery(
-              eventId: DateTime.now().microsecondsSinceEpoch.toString(),
+              eventId: const Uuid().v4(),
               scorerDeviceId: widget.deviceId,
               runsBatter: detail.runsCompletedBeforeDismissal,
               extrasType: detail.type == WicketType.retiredHurt ||
@@ -371,8 +373,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     late DeliveryEvent corrected;
     setState(() {
       corrected = _engine.recordDelivery(
-        eventId:
-            '${original.eventId}_edit_${DateTime.now().microsecondsSinceEpoch}',
+        eventId: const Uuid().v4(),
         scorerDeviceId: widget.deviceId,
         runsBatter:
             edit.type == FinalDeliveryEditType.legalRuns ? edit.runs : 0,
@@ -1118,32 +1119,37 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
   }
 
   Future<bool> _handleBackPress() async {
+    final hadWriteFailure = _pendingWriteFailed;
     final shouldLeave = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Leave scoring screen?'),
-        content: const Text(
-            'Your match is saved safely. You can resume scoring anytime from the home screen.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('STAY & SCORE'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('SAVE & GO HOME'),
-          ),
-        ],
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(hadWriteFailure
+                ? 'A scoring change could not be saved. You can resume the last saved score from Home.'
+                : 'You can resume this match from Home.'),
+            const SizedBox(height: 20),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep scoring'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(hadWriteFailure ? 'Go home' : 'Save and go home'),
+            ),
+          ],
+        ),
       ),
     );
 
     if (shouldLeave == true) {
-      if (mounted) {
-        context.go('/');
-      }
+      await _pendingWrites;
+      if (mounted && (hadWriteFailure || !_pendingWriteFailed)) context.go('/');
     }
     return false;
   }
@@ -1183,7 +1189,10 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
             icon: const Icon(Icons.arrow_back),
             onPressed: _handleBackPress,
           ),
-          title: Text('${state.teamA.shortName} vs ${state.teamB.shortName}'),
+          title: Text(
+            '${matchTeamLabel(state.teamA, state.teamB)} vs ${matchTeamLabel(state.teamB, state.teamA)}',
+            overflow: TextOverflow.ellipsis,
+          ),
           actions: [
             IconButton(
               icon: const Icon(Icons.swap_horiz),

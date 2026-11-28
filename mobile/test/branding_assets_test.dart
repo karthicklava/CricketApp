@@ -19,7 +19,7 @@ void main() {
     expect(webManifest, contains('"name": "TurfScore"'));
     expect(webManifest, contains('"short_name": "TurfScore"'));
     expect(
-        androidBuild, contains('applicationId = "com.example.cricket_scorer"'));
+        androidBuild, contains('applicationId = "com.cric.turf_score"'));
     expect(iosProject,
         contains('PRODUCT_BUNDLE_IDENTIFIER = com.example.cricketScorer;'));
   });

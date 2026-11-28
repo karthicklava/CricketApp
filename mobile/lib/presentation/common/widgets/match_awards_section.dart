@@ -1,3 +1,4 @@
+import '../../../core/theme.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'package:flutter/material.dart';
 
@@ -34,14 +35,18 @@ class MatchAwardsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Match Awards', style: Theme.of(context).textTheme.titleLarge),
+        Text('Match Awards', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         ...awards.map((award) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Row(
                   children: [
                     CircleAvatar(
+                      radius: 17,
+                      backgroundColor: AppColors.primaryTint,
+                      foregroundColor: AppColors.primaryDark,
                       child: Icon(
                         award.type == MatchAwardType.bestBatter
                             ? Icons.sports_cricket
@@ -79,7 +84,6 @@ class MatchAwardsSection extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const Icon(Icons.star, color: Colors.amber),
                   ],
                 ),
               ),

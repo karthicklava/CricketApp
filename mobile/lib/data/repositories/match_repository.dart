@@ -1,22 +1,34 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:drift/drift.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import '../local/database.dart';
+import '../sync/sync_manager.dart';
+import '../sync/guest_backup_service.dart';
 import '../../main.dart';
+import '../../core/services/supabase_service.dart';
+import '../../core/services/analytics_service.dart';
 import '../../core/validation/match_setup_validation.dart';
 
 enum LatePlayerAddMode { currentMatchOnly, teamAndCurrentMatch }
 
-final matchRepositoryProvider = Provider((ref) {
+final matchRepositoryProvider = Provider<MatchRepository>((ref) {
   final db = ref.watch(databaseProvider);
-  return MatchRepository(db);
+  final syncManager = ref.watch(syncManagerProvider);
+  return MatchRepository(db, syncManager: syncManager);
 });
 
 final activeMatchStreamProvider = StreamProvider<MatchesTableData?>((ref) {
   final repo = ref.watch(matchRepositoryProvider);
   return repo.watchActiveMatch();
 });
+
+final matchHistoryStreamProvider = StreamProvider.autoDispose<List<MatchesTableData>>(
+  (ref) => ref.watch(matchRepositoryProvider).watchAllMatches(),
+);
 
 final draftMatchesStreamProvider =
     StreamProvider<List<MatchesTableData>>((ref) {
@@ -37,8 +49,12 @@ final matchAwardsProvider =
 
 class MatchRepository {
   final AppDatabase _db;
+  final SyncManager? _syncManager;
 
-  MatchRepository(this._db);
+  MatchRepository(this._db, {SyncManager? syncManager})
+      : _syncManager = syncManager;
+
+  Stream<List<MatchesTableData>> watchAllMatches() => _db.watchAllMatches();
 
   Stream<MatchesTableData?> watchActiveMatch() => _db.watchActiveMatch();
 
@@ -148,6 +164,105 @@ class MatchRepository {
       createdAt: Value(createdAtValue),
       updatedAt: Value(now),
     ));
+
+    // Save starting squad members to matchSquadMembersTable
+    if (teamASquadJson != null) {
+      try {
+        final listA = (jsonDecode(teamASquadJson) as List<dynamic>).map((e) => e.toString()).toList();
+        for (final pId in listA) {
+          await _db.into(_db.matchSquadMembersTable).insertOnConflictUpdate(
+            MatchSquadMembersTableCompanion(
+              id: Value('${id}_$pId'),
+              matchId: Value(id),
+              teamId: Value(teamAId),
+              playerId: Value(pId),
+              playerNameSnapshot: const Value(''),
+              addedAfterMatchStart: const Value(false),
+              joinedAt: Value(now),
+              isEligibleBowler: const Value(true),
+              isAvailable: const Value(true),
+              addedToPermanentTeam: const Value(false),
+              isActive: const Value(true),
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('[TurfScore:MatchRepository] Error persisting starting Team A squad: $e');
+      }
+    }
+    if (teamBSquadJson != null) {
+      try {
+        final listB = (jsonDecode(teamBSquadJson) as List<dynamic>).map((e) => e.toString()).toList();
+        for (final pId in listB) {
+          await _db.into(_db.matchSquadMembersTable).insertOnConflictUpdate(
+            MatchSquadMembersTableCompanion(
+              id: Value('${id}_$pId'),
+              matchId: Value(id),
+              teamId: Value(teamBId),
+              playerId: Value(pId),
+              playerNameSnapshot: const Value(''),
+              addedAfterMatchStart: const Value(false),
+              joinedAt: Value(now),
+              isEligibleBowler: const Value(true),
+              isAvailable: const Value(true),
+              addedToPermanentTeam: const Value(false),
+              isActive: const Value(true),
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('[TurfScore:MatchRepository] Error persisting starting Team B squad: $e');
+      }
+    }
+
+    User? fbUser;
+    try {
+      fbUser = FirebaseAuth.instance.currentUser;
+    } catch (_) {}
+    debugPrint('''[TurfScore][LOCAL]
+entityType=match
+entityId=$id
+operation=create
+profileId=${fbUser?.uid ?? 'guest'}''');
+
+    if (existing == null) {
+      if (status == 'draft') {
+        AnalyticsService.logMatchSavedAsDraft(format: format);
+      } else {
+        AnalyticsService.logMatchSetupCompleted(format: format, totalOvers: totalOvers);
+      }
+    }
+    if (status == 'live' && existing?.status != 'live') {
+      AnalyticsService.logMatchStarted(matchId: id, totalOvers: totalOvers);
+    }
+
+    if (fbUser != null && _syncManager != null) {
+      final profileId = await SupabaseService.resolveCurrentProfileId();
+      final matchPayloadJson = jsonEncode({
+        'id': id,
+        'match_name': matchName,
+        'team1_id': teamAId,
+        'team2_id': teamBId,
+        'format': format,
+        'total_overs': totalOvers,
+        'balls_per_over': ballsPerOver,
+        'max_overs_per_bowler': maxOversPerBowler,
+        'allow_consecutive_overs': allowConsecutiveOvers,
+        if (tossWinnerTeamId != null) 'toss_winner_team_id': tossWinnerTeamId,
+        if (tossDecision != null) 'toss_decision': tossDecision,
+        'venue_name': venueName,
+        'status': status,
+        'created_by_profile_id': profileId,
+      });
+
+      _syncManager!.enqueueOperation(
+        entityType: 'match',
+        entityId: id,
+        operation: 'create',
+        matchId: id,
+        payloadJson: matchPayloadJson,
+      );
+    }
   }
 
   Future<MatchesTableData?> getActiveMatch() => _db.getActiveMatch();
@@ -195,13 +310,99 @@ class MatchRepository {
         completedState.awards.map(_awardCompanion).toList(),
         completedState.awards.map(_awardSyncCompanion).toList(),
       );
+      AnalyticsService.logMatchCompleted(
+        matchId: state.matchId,
+        resultType: state.resultType,
+      );
       return;
     }
-    await _db.updateMatchSnapshot(
-      state.matchId,
-      state.status.name,
-      jsonEncode(state.toJson()),
+    final snapshot = jsonEncode(state.toJson());
+    final syncManager = _syncManager;
+    User? user;
+    if (syncManager != null) {
+      try {
+        user = FirebaseAuth.instance.currentUser;
+      } catch (_) {}
+    }
+    if (syncManager == null ||
+        user == null ||
+        state.status != MatchStatus.live ||
+        state.innings.isEmpty ||
+        state.events.any((event) =>
+            !event.isReversed && event.inningsId == state.activeInnings.inningsId) ||
+        (state.currentInningsIndex == 1 && !state.innings.first.isCompleted)) {
+      await _db.updateMatchSnapshot(state.matchId, state.status.name, snapshot);
+      return;
+    }
+
+    final innings = state.activeInnings;
+    final matchId = state.matchId;
+    final cloudInningsId = GuestBackupService.cloudInningsUuidFor(
+      matchId, innings.inningsNumber,
     );
+    final setupEventId = 'opening_players_$cloudInningsId';
+    await _db.transaction(() async {
+      await _db.updateMatchSnapshot(matchId, state.status.name, snapshot);
+      final existing = await (_db.select(_db.syncQueueTable)
+            ..where((row) => row.eventId.equals(setupEventId))
+            ..limit(1))
+          .getSingleOrNull();
+      if (existing != null) return;
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final team in [
+        if (innings.inningsNumber == 1) ...[state.teamA, state.teamB],
+      ]) {
+        for (final player in team.players) {
+          final memberId = '${matchId}_${player.id}';
+          await _db.into(_db.syncQueueTable).insert(SyncQueueTableCompanion.insert(
+                entityType: const Value('match_player'),
+                entityId: Value(memberId),
+                eventId: Value(memberId),
+                matchId: Value(matchId),
+                priority: const Value(7),
+                dependencyEntityType: const Value('match'),
+                dependencyEntityId: Value(matchId),
+                payloadJson: Value(jsonEncode({
+                  'match_id': matchId,
+                  'team_id': team.id,
+                  'player_id': player.id,
+                  'is_playing_xi': true,
+                })),
+                createdAt: Value(now),
+                updatedAt: Value(now),
+              ));
+        }
+      }
+      await _db.into(_db.syncQueueTable).insert(SyncQueueTableCompanion.insert(
+            entityType: const Value('innings_opening'),
+            entityId: Value(cloudInningsId),
+            eventId: Value(setupEventId),
+            matchId: Value(matchId),
+            priority: const Value(8),
+            dependencyEntityType: const Value('match'),
+            dependencyEntityId: Value(matchId),
+            payloadJson: Value(jsonEncode({
+              'match_id': matchId,
+              'innings_id': cloudInningsId,
+              'innings_number': innings.inningsNumber,
+              if (innings.inningsNumber == 2)
+                'previous_delivery_ids': state.events
+                    .where((event) => !event.isReversed &&
+                        event.inningsId == state.innings.first.inningsId)
+                    .map((event) => event.eventId)
+                    .toList(),
+              'batting_team_id': innings.battingTeamId,
+              'bowling_team_id': innings.bowlingTeamId,
+              'opening_striker_id': innings.strikerId,
+              'opening_non_striker_id': innings.nonStrikerId,
+              'opening_bowler_id': innings.currentBowlerId,
+            })),
+            createdAt: Value(now),
+            updatedAt: Value(now),
+          ));
+    });
+    unawaited(syncManager.triggerSync(reason: 'innings_opening_saved'));
   }
 
   Future<void> persistManualEnd(MatchState state) async {
@@ -249,11 +450,22 @@ class MatchRepository {
         createdAt: state.endedAt!,
       ),
       syncItem: SyncQueueTableCompanion.insert(
-        eventId: eventId,
-        matchId: state.matchId,
-        payloadJson: jsonEncode(payload),
+        entityType: const Value('match_end'),
+        entityId: Value(eventId),
+        eventId: Value(eventId),
+        matchId: Value(state.matchId),
+        priority: const Value(9),
+        dependencyEntityType: const Value('match'),
+        dependencyEntityId: Value(state.matchId),
+        payloadJson: Value(
+          jsonEncode(AppDatabase.manualMatchEndPayload(state.toJson())),
+        ),
+        createdAt: Value(state.endedAt!),
+        updatedAt: Value(state.endedAt!),
       ),
     );
+    final manager = _syncManager;
+    if (manager != null) unawaited(manager.triggerSync(reason: 'match_ended'));
   }
 
   Future<void> persistManualReopen({
@@ -299,9 +511,9 @@ class MatchRepository {
         createdAt: now,
       ),
       syncItem: SyncQueueTableCompanion.insert(
-        eventId: eventId,
-        matchId: state.matchId,
-        payloadJson: jsonEncode(payload),
+        eventId: Value(eventId),
+        matchId: Value(state.matchId),
+        payloadJson: Value(jsonEncode(payload)),
       ),
     );
   }
@@ -325,12 +537,12 @@ class MatchRepository {
 
   SyncQueueTableCompanion _awardSyncCompanion(MatchAward award) =>
       SyncQueueTableCompanion.insert(
-        eventId: award.id,
-        matchId: award.matchId,
-        payloadJson: jsonEncode({
+        eventId: Value(award.id),
+        matchId: Value(award.matchId),
+        payloadJson: Value(jsonEncode({
           'type': 'MATCH_AWARD_UPSERTED',
           'award': award.toJson(),
-        }),
+        })),
       );
 
   Future<List<MatchAward>> loadMatchAwards(String matchId) async {
@@ -377,7 +589,7 @@ class MatchRepository {
     DeliveryEvent event,
     MatchState state,
   ) async {
-    final payload = jsonEncode(event.toJson());
+    final payload = jsonEncode(_cloudDeliveryPayload(event, state));
     await _db.saveDeliveryTransaction(
       DeliveriesTableCompanion.insert(
         eventId: event.eventId,
@@ -410,23 +622,93 @@ class MatchRepository {
         clientTimestamp: event.clientTimestamp,
       ),
       SyncQueueTableCompanion.insert(
-        eventId: event.eventId,
-        matchId: event.matchId,
-        payloadJson: payload,
+        entityType: const Value('delivery'),
+        entityId: Value(event.eventId),
+        operation: const Value('create'),
+        priority: const Value(8),
+        dependencyEntityType: const Value('match'),
+        dependencyEntityId: Value(event.matchId),
+        eventId: Value(event.eventId),
+        matchId: Value(event.matchId),
+        payloadJson: Value(payload),
+        status: const Value('pending'),
+        createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+        updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
       state.matchId,
       state.status.name,
       jsonEncode(state.toJson()),
     );
     await persistState(state);
+    _syncManager?.triggerSync(reason: 'delivery_scored');
   }
 
   Future<void> undoDelivery(
     String eventId,
     MatchState state,
   ) async {
-    await _db.undoDeliveryTransaction(eventId);
-    await persistState(state);
+    final tombstonePayload = jsonEncode({
+      'id': eventId,
+      'match_id': state.matchId,
+      'operation': 'delivery_tombstone',
+    });
+    await _db.undoDeliveryTransaction(
+      eventId: eventId,
+      matchId: state.matchId,
+      tombstonePayloadJson: tombstonePayload,
+      matchStatus: state.status.name,
+      stateJson: jsonEncode(state.toJson()),
+    );
+    if (state.status == MatchStatus.completed) await persistState(state);
+    _syncManager?.triggerSync(reason: 'delivery_undo');
+  }
+
+  Map<String, dynamic> _cloudDeliveryPayload(
+    DeliveryEvent event,
+    MatchState state,
+  ) {
+    final inningsNumber =
+        GuestBackupService.parseInningsNumber(event.inningsId, event.matchId);
+    final cloudInningsId = inningsNumber == null
+        ? event.inningsId
+        : GuestBackupService.cloudInningsUuidFor(event.matchId, inningsNumber);
+    final innings = state.innings.firstWhere(
+      (innings) => innings.inningsId == event.inningsId,
+      orElse: () => state.activeInnings,
+    );
+    return {
+      'id': event.eventId,
+      'match_id': event.matchId,
+      'innings_id': cloudInningsId,
+      if (innings.inningsId == event.inningsId && inningsNumber != null)
+        'innings_number': inningsNumber,
+      if (innings.inningsId == event.inningsId)
+        'batting_team_id': innings.battingTeamId,
+      if (innings.inningsId == event.inningsId)
+        'bowling_team_id': innings.bowlingTeamId,
+      'over_number': event.overNumber,
+      'ball_number': event.legalBallNumber,
+      'event_sequence': event.eventSequence,
+      'sequence_in_over': event.sequenceInOver,
+      'striker_id': event.strikerId,
+      'non_striker_id': event.nonStrikerId,
+      'bowler_id': event.bowlerId,
+      'runs_batter': event.runsBatter,
+      'extras_type': event.extrasType.name,
+      'extras_runs': event.extrasRuns,
+      'wide_runs': event.wideRuns,
+      'no_ball_runs': event.noBallRuns,
+      'bye_runs': event.byeRuns,
+      'leg_bye_runs': event.legByeRuns,
+      'penalty_runs': event.penaltyRuns,
+      'is_legal': event.isLegal,
+      'is_boundary_four': event.isBoundaryFour,
+      'is_boundary_six': event.isBoundarySix,
+      'wicket_type': event.wicket?.type.name,
+      'dismissed_player_id': event.wicket?.dismissedPlayerId,
+      'fielder_id': event.wicket?.fielderId,
+      'scorer_device_id': event.scorerDeviceId,
+    };
   }
 
   Future<void> persistAudit({
@@ -499,9 +781,9 @@ class MatchRepository {
         createdAt: DateTime.now().millisecondsSinceEpoch,
       ),
       SyncQueueTableCompanion.insert(
-        eventId: eventId,
-        matchId: state.matchId,
-        payloadJson: jsonEncode(payload),
+        eventId: Value(eventId),
+        matchId: Value(state.matchId),
+        payloadJson: Value(jsonEncode(payload)),
       ),
     );
     await persistState(state);
@@ -549,9 +831,9 @@ class MatchRepository {
         createdAt: now,
       ),
       syncItem: SyncQueueTableCompanion.insert(
-        eventId: eventId,
-        matchId: state.matchId,
-        payloadJson: jsonEncode(payload),
+        eventId: Value(eventId),
+        matchId: Value(state.matchId),
+        payloadJson: Value(jsonEncode(payload)),
       ),
       matchStatus: state.status.name,
       stateJson: jsonEncode(state.toJson()),
