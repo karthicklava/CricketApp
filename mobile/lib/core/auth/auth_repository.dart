@@ -195,7 +195,13 @@ stack=$diagStack''');
 
   Future<({String? name, bool requiresSetup})> _resolveProfile(
       AuthUser user) async {
-    final cachedName = _prefs.getString(keyUserDisplayNameOwner) == user.id
+    final cachedOwner = _prefs.getString(keyUserDisplayNameOwner);
+    final verifiedPhone = PhoneNumberUtil.normalizeOptional(user.phoneNumber);
+    final legacyCacheMatches = cachedOwner == null &&
+        _prefs.getString(keyUserMode) == 'authenticated' &&
+        verifiedPhone != null &&
+        PhoneNumberUtil.areEqual(verifiedPhone, _prefs.getString(keyUserPhone));
+    final cachedName = cachedOwner == user.id || legacyCacheMatches
         ? AuthUser.usableDisplayName(_prefs.getString(keyUserDisplayName))
         : null;
     final fallback = cachedName ?? AuthUser.usableDisplayName(user.displayName);
@@ -203,7 +209,7 @@ stack=$diagStack''');
       final profile = await fetchProfile(user.id!);
       final cloudName =
           AuthUser.usableDisplayName(profile?['display_name'] as String?);
-      final name = cloudName;
+      final name = cloudName ?? (profile == null ? null : cachedName);
       final requiresSetup = name == null;
       debugPrint(
           '[TurfScore][PROFILE_LOOKUP] found=${profile != null} needsSetup=$requiresSetup');

@@ -152,6 +152,47 @@ void main() {
       expect(user.needsProfileSetup, isTrue);
     });
 
+    test('returning user upgrades a legacy name cache for the same verified phone', () async {
+      await prefs.setString(AuthRepository.keyUserMode, 'authenticated');
+      await prefs.setString(AuthRepository.keyUserPhone, '+919876543210');
+      await prefs.setString(AuthRepository.keyUserDisplayName, 'Existing Player');
+      const user = AuthUser(
+        id: 'returning-user',
+        mode: AuthMode.authenticated,
+        phoneNumber: '+919876543210',
+      );
+      final repo = MockAuthRepositoryWithProfile(
+        prefs,
+        authService: MockAuthServiceForLifecycle(user),
+        mockProfile: {'id': 'existing-profile', 'display_name': 'Guest Scorer'},
+      );
+
+      final state = await repo.getInitialAuthState();
+      expect(state.user?.displayName, 'Existing Player');
+      expect(state.user?.needsProfileSetup, isFalse);
+      expect(prefs.getString(AuthRepository.keyUserDisplayNameOwner), user.id);
+    });
+
+    test('new account cannot inherit another phone’s legacy cached name', () async {
+      await prefs.setString(AuthRepository.keyUserMode, 'authenticated');
+      await prefs.setString(AuthRepository.keyUserPhone, '+919876543210');
+      await prefs.setString(AuthRepository.keyUserDisplayName, 'Existing Player');
+      const user = AuthUser(
+        id: 'different-user',
+        mode: AuthMode.authenticated,
+        phoneNumber: '+919876543211',
+      );
+      final repo = MockAuthRepositoryWithProfile(
+        prefs,
+        authService: MockAuthServiceForLifecycle(user),
+        mockProfile: {'id': 'different-profile', 'display_name': 'Guest Scorer'},
+      );
+
+      final state = await repo.getInitialAuthState();
+      expect(state.user?.displayName, isNull);
+      expect(state.user?.needsProfileSetup, isTrue);
+    });
+
     test('profile setup cannot complete when the server is unavailable', () async {
       const user = AuthUser(
         id: 'new-user',
