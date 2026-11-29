@@ -20,6 +20,7 @@ class AuthRepository {
   static const String keyUserDisplayName = 'auth_user_display_name';
   static const String keyUserPhone = 'auth_user_phone';
   static const String keyUserDisplayNameOwner = 'auth_user_display_name_owner';
+  static const String keyLegacyPersonalizationName = 'profile_user_name';
 
   AuthRepository(
     this._prefs, {
@@ -209,7 +210,13 @@ stack=$diagStack''');
       final profile = await fetchProfile(user.id!);
       final cloudName =
           AuthUser.usableDisplayName(profile?['display_name'] as String?);
-      final name = cloudName ?? (profile == null ? null : cachedName);
+      final name = cloudName ??
+          (profile == null
+              ? null
+              : cachedName ??
+                  (legacyCacheMatches
+                      ? await _verifiedLegacyPlayerName(verifiedPhone)
+                      : null));
       final requiresSetup = name == null;
       debugPrint(
           '[TurfScore][PROFILE_LOOKUP] found=${profile != null} needsSetup=$requiresSetup');
@@ -221,6 +228,21 @@ stack=$diagStack''');
       // must verify its profile before it can enter the authenticated app.
       return (name: fallback, requiresSetup: fallback == null);
     }
+  }
+
+  Future<String?> _verifiedLegacyPlayerName(String? verifiedPhone) async {
+    final localName = AuthUser.usableDisplayName(
+      _prefs.getString(keyLegacyPersonalizationName),
+    );
+    final db = _db;
+    if (verifiedPhone == null || localName == null || db == null) return null;
+
+    final matchingPlayers = (await db.getAllPlayers())
+        .where((player) => PhoneNumberUtil.areEqual(player.phone, verifiedPhone))
+        .toList();
+    if (matchingPlayers.length != 1) return null;
+    final playerName = AuthUser.usableDisplayName(matchingPlayers.single.name);
+    return playerName?.toLowerCase() == localName.toLowerCase() ? playerName : null;
   }
 
   /// A successful empty lookup is distinct from an unavailable request.

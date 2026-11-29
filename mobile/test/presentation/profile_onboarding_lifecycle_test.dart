@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:cricket_scorer/data/local/database.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -56,6 +59,7 @@ class MockAuthRepositoryWithProfile extends AuthRepository {
   MockAuthRepositoryWithProfile(
     this.myPrefs, {
     required super.authService,
+    super.db,
     this.mockProfile,
   }) : super(myPrefs);
 
@@ -191,6 +195,39 @@ void main() {
       final state = await repo.getInitialAuthState();
       expect(state.user?.displayName, isNull);
       expect(state.user?.needsProfileSetup, isTrue);
+    });
+
+    test('legacy personalization must match the local player for the verified phone', () async {
+      await prefs.setString(AuthRepository.keyUserMode, 'authenticated');
+      await prefs.setString(AuthRepository.keyUserPhone, '+919876543210');
+      await prefs.setString(AuthRepository.keyLegacyPersonalizationName, 'Existing Player');
+      const user = AuthUser(
+        id: 'returning-user',
+        mode: AuthMode.authenticated,
+        phoneNumber: '+919876543210',
+      );
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.createPlayer(PlayersTableCompanion.insert(
+        id: 'player',
+        name: 'Existing Player',
+        phone: const Value('+919876543210'),
+        createdAt: 1,
+      ));
+      final repo = MockAuthRepositoryWithProfile(
+        prefs,
+        authService: MockAuthServiceForLifecycle(user),
+        mockProfile: {'id': 'existing-profile', 'display_name': 'Guest Scorer'},
+        db: db,
+      );
+
+      await prefs.setString(AuthRepository.keyLegacyPersonalizationName, 'Different Player');
+      expect((await repo.getInitialAuthState()).user?.needsProfileSetup, isTrue);
+      await prefs.setString(AuthRepository.keyLegacyPersonalizationName, 'Existing Player');
+      final state = await repo.getInitialAuthState();
+      expect(state.user?.displayName, 'Existing Player');
+      expect(state.user?.needsProfileSetup, isFalse);
+      expect(prefs.getString(AuthRepository.keyUserDisplayNameOwner), user.id);
     });
 
     test('profile setup cannot complete when the server is unavailable', () async {
