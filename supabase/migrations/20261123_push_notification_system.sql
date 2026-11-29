@@ -4,6 +4,8 @@
 -- Security: Strict RLS with current_profile_id() isolation, idempotent triggers & RPCs
 -- ============================================================================
 
+BEGIN;
+
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- ============================================================================
@@ -240,7 +242,13 @@ CREATE OR REPLACE FUNCTION public.deactivate_device_token_rpc(
 RETURNS JSONB AS $$
 DECLARE
     v_updated_count INT;
+    v_profile_id UUID := public.current_profile_id();
 BEGIN
+    IF v_profile_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required to deactivate device token'
+            USING ERRCODE = '42501';
+    END IF;
+
     IF p_fcm_token IS NULL OR trim(p_fcm_token) = '' THEN
         RETURN jsonb_build_object('success', false, 'error', 'Token is empty');
     END IF;
@@ -248,7 +256,8 @@ BEGIN
     UPDATE public.user_devices
     SET is_active = false,
         updated_at = NOW()
-    WHERE fcm_token = trim(p_fcm_token);
+    WHERE fcm_token = trim(p_fcm_token)
+      AND profile_id = v_profile_id;
 
     GET DIAGNOSTICS v_updated_count = ROW_COUNT;
 
@@ -496,9 +505,22 @@ CREATE TRIGGER trg_notify_match_completed
     AFTER UPDATE ON public.matches
     FOR EACH ROW EXECUTE FUNCTION public.trg_fn_notify_match_completed();
 
--- Permissions for execution
+-- PostgreSQL functions can inherit EXECUTE from PUBLIC by default.
+REVOKE ALL ON FUNCTION public.dispatch_notification_event(UUID, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT, TEXT)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dispatch_notification_event(UUID, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT, TEXT)
+    TO service_role;
+
+REVOKE ALL ON FUNCTION public.register_device_token_rpc(TEXT, TEXT, TEXT, TEXT),
+    public.deactivate_device_token_rpc(TEXT),
+    public.get_unread_notification_count_rpc(),
+    public.mark_notification_read_rpc(UUID, BOOLEAN)
+    FROM PUBLIC, anon;
+
 GRANT EXECUTE ON FUNCTION public.register_device_token_rpc(TEXT, TEXT, TEXT, TEXT) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.deactivate_device_token_rpc(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.deactivate_device_token_rpc(TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_unread_notification_count_rpc() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.mark_notification_read_rpc(UUID, BOOLEAN) TO authenticated;
 
+NOTIFY pgrst, 'reload schema';
+COMMIT;
