@@ -39,7 +39,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
       // Sync display name to ProfileNotifier as well
       final profileState = ref.read(profileNotifierProvider);
       await ref.read(profileNotifierProvider.notifier).updateProfile(
-            userName: name,
+            userName: ref.read(authNotifierProvider).user?.displayName ?? name,
             jerseyNumberDisplay: profileState.jerseyNumberDisplay,
             iconStyle: profileState.iconStyle,
             primaryColorHex: profileState.primaryColorHex,

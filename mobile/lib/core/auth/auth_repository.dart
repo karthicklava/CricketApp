@@ -19,6 +19,7 @@ class AuthRepository {
   static const String keyUserMode = 'auth_user_mode';
   static const String keyUserDisplayName = 'auth_user_display_name';
   static const String keyUserPhone = 'auth_user_phone';
+  static const String keyUserDisplayNameOwner = 'auth_user_display_name_owner';
 
   AuthRepository(
     this._prefs, {
@@ -58,7 +59,7 @@ class AuthRepository {
             currentUser.phoneNumber ?? _prefs.getString(keyUserPhone) ?? '';
         final profile = await _resolveProfile(currentUser);
         final name = profile.name;
-        if (name != null) await _prefs.setString(keyUserDisplayName, name);
+        if (name != null) await _cacheProfileName(currentUser.id!, name);
         final authUser = AuthUser(
           id: currentUser.id,
           phoneNumber: cachedPhone,
@@ -188,29 +189,31 @@ stack=$diagStack''');
     await _prefs.setString(keyUserMode, 'authenticated');
     await _prefs.setString(keyUserPhone, normalizedPhone);
     final name = profile.name;
-    if (name != null) await _prefs.setString(keyUserDisplayName, name);
+    if (name != null) await _cacheProfileName(user.id!, name);
     return authUser;
   }
 
   Future<({String? name, bool requiresSetup})> _resolveProfile(
       AuthUser user) async {
-    final fallback =
-        AuthUser.usableDisplayName(_prefs.getString(keyUserDisplayName)) ??
-            AuthUser.usableDisplayName(user.displayName);
+    final cachedName = _prefs.getString(keyUserDisplayNameOwner) == user.id
+        ? AuthUser.usableDisplayName(_prefs.getString(keyUserDisplayName))
+        : null;
+    final fallback = cachedName ?? AuthUser.usableDisplayName(user.displayName);
     try {
       final profile = await fetchProfile(user.id!);
       final cloudName =
           AuthUser.usableDisplayName(profile?['display_name'] as String?);
-      final name = cloudName ?? fallback;
-      final requiresSetup = profile == null && name == null;
+      final name = cloudName;
+      final requiresSetup = name == null;
       debugPrint(
           '[TurfScore][PROFILE_LOOKUP] found=${profile != null} needsSetup=$requiresSetup');
       return (name: name, requiresSetup: requiresSetup);
     } catch (error) {
       debugPrint(
           '[TurfScore][PROFILE_LOOKUP] unavailable type=${error.runtimeType}');
-      // An unavailable lookup does not prove this is a new account.
-      return (name: fallback, requiresSetup: false);
+      // Keep already named accounts usable offline. A nameless account
+      // must verify its profile before it can enter the authenticated app.
+      return (name: fallback, requiresSetup: fallback == null);
     }
   }
 
@@ -233,9 +236,17 @@ stack=$diagStack''');
     // This existing RLS helper resolves only the authenticated caller and
     // does not create or modify a profile.
     final profileId = await client.rpc('current_profile_id');
-    return profileId is String && profileId.isNotEmpty
-        ? {'id': profileId}
-        : null;
+    if (profileId is! String || profileId.isEmpty) return null;
+    final resolvedProfile = await client
+        .from('profiles')
+        .select()
+        .eq('id', profileId)
+        .filter('deleted_at', 'is', null)
+        .maybeSingle();
+    if (resolvedProfile == null) {
+      throw StateError('Cloud profile details unavailable.');
+    }
+    return resolvedProfile;
   }
 
   void _logSafeJwtMetadata(String? token) {
@@ -298,21 +309,54 @@ stack=$stackTrace''');
     }
   }
 
-  /// Synchronizes profile record via secure identity RPC instead of direct table upserts.
-  Future<void> upsertProfile({
+  Future<void> _cacheProfileName(String userId, String displayName) async {
+    await _prefs.remove(keyUserDisplayNameOwner);
+    await _prefs.setString(keyUserDisplayName, displayName);
+    await _prefs.setString(keyUserDisplayNameOwner, userId);
+  }
+
+  /// Completes profile setup only after confirming the authenticated account.
+  Future<String> upsertProfile({
     required String userId,
     required String displayName,
     required String phone,
   }) async {
-    await _prefs.setString(keyUserDisplayName, displayName);
+    final name = AuthUser.usableDisplayName(displayName);
+    if (name == null) throw StateError('Please enter your player name.');
+
     try {
-      await _identityRepository.syncUserIdentity(
+      await fb.FirebaseAuth.instance.currentUser?.getIdToken(true);
+    } catch (_) {
+      // The authenticated profile lookup below is authoritative.
+    }
+    try {
+      final existing = await fetchProfile(userId);
+      final existingName =
+          AuthUser.usableDisplayName(existing?['display_name'] as String?);
+      if (existingName != null) {
+        await _cacheProfileName(userId, existingName);
+        return existingName;
+      }
+
+      final result = await _identityRepository.syncUserIdentity(
         rawPhone: phone,
-        displayName: displayName,
+        displayName: name,
       );
-    } catch (e) {
-      debugPrint(
-          '[TurfScore:AuthRepository] Identity sync warning (offline): $e');
+      if (result == null || result.profileId.isEmpty || result.hasConflict) {
+        throw StateError('Profile setup was not accepted.');
+      }
+      final saved = await fetchProfile(userId);
+      final savedName =
+          AuthUser.usableDisplayName(saved?['display_name'] as String?);
+      if (savedName == null || saved?['id'] != result.profileId) {
+        throw StateError('Saved profile could not be verified.');
+      }
+      await _cacheProfileName(userId, savedName);
+      return savedName;
+    } catch (_) {
+      throw StateError(
+        'TurfScore could not verify your account profile. Please try again shortly.',
+      );
     }
   }
 
@@ -326,6 +370,7 @@ stack=$stackTrace''');
     SupabaseService.clearProfileCache();
     await _prefs.setString(keyUserMode, 'unauthenticated');
     await _prefs.remove(keyUserDisplayName);
+    await _prefs.remove(keyUserDisplayNameOwner);
     await _prefs.remove(keyUserPhone);
     if (_db != null) {
       try {

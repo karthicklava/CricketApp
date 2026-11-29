@@ -37,8 +37,8 @@ class AuthUser {
     final name = value?.trim();
     if (name == null ||
         name.isEmpty ||
-        const {'TurfScore Player', 'Guest Scorer', 'Guest User'}
-            .contains(name)) {
+        const {'turfscore player', 'guest scorer', 'guest user'}
+            .contains(name.toLowerCase())) {
       return null;
     }
     return name;

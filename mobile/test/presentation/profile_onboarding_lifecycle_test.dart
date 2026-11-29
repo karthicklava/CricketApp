@@ -66,7 +66,7 @@ class MockAuthRepositoryWithProfile extends AuthRepository {
   }
 
   @override
-  Future<void> upsertProfile({
+  Future<String> upsertProfile({
     required String userId,
     required String displayName,
     required String phone,
@@ -78,6 +78,7 @@ class MockAuthRepositoryWithProfile extends AuthRepository {
       'phone_normalized': phone,
     };
     await myPrefs.setString(AuthRepository.keyUserDisplayName, displayName);
+    return displayName;
   }
 }
 
@@ -139,7 +140,7 @@ void main() {
       expect(find.text('Home Screen'), findsNothing);
     });
 
-    test('a failed cloud lookup is not treated as a new account', () async {
+    test('a nameless account cannot bypass setup after a failed lookup', () async {
       final auth = MockAuthServiceForLifecycle(const AuthUser(
         id: 'returning', mode: AuthMode.authenticated, phoneNumber: '+919876543210',
       ));
@@ -148,7 +149,27 @@ void main() {
       final user = await repo.verifyPhoneOtp(
         verificationId: 'test', otpToken: '123456', phone: '+919876543210',
       );
-      expect(user.needsProfileSetup, isFalse);
+      expect(user.needsProfileSetup, isTrue);
+    });
+
+    test('profile setup cannot complete when the server is unavailable', () async {
+      const user = AuthUser(
+        id: 'new-user',
+        mode: AuthMode.authenticated,
+        phoneNumber: '+919876543210',
+        requiresProfileSetup: true,
+      );
+      final repo = AuthRepository(
+        prefs,
+        authService: MockAuthServiceForLifecycle(user),
+      );
+      final notifier = AuthNotifier(repo, AuthState.authenticated(user));
+      addTearDown(notifier.dispose);
+
+      expect(await notifier.completeProfileSetup('New Player'), isFalse);
+      expect(notifier.state.user?.needsProfileSetup, isTrue);
+      expect(notifier.state.errorMessage, contains('could not verify'));
+      expect(prefs.getString(AuthRepository.keyUserDisplayName), isNull);
     });
 
     testWidgets('TEST 2: Returning user with existing cloud profile after logout -> Routes directly to Home', (tester) async {
@@ -207,7 +228,7 @@ void main() {
       expect(find.text('Create your TurfScore profile'), findsNothing);
     });
 
-    testWidgets('Returning account with a placeholder cloud name goes directly to Home', (tester) async {
+    testWidgets('Account with a placeholder cloud name completes setup', (tester) async {
       final mockAuth = MockAuthServiceForLifecycle(
         const AuthUser(id: 'fb_user_1', phoneNumber: '+919876543210', mode: AuthMode.authenticated),
       );
@@ -258,9 +279,9 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Verify & Continue'));
       await tester.pumpAndSettle();
 
-      // Returning user directly lands on Home Screen
-      expect(find.text('Home Screen'), findsOneWidget);
-      expect(find.text('Create your TurfScore profile'), findsNothing);
+      // A placeholder is not a completed player profile.
+      expect(find.text('Home Screen'), findsNothing);
+      expect(find.text('Create your TurfScore profile'), findsOneWidget);
     });
 
     testWidgets('TEST 3: Clearing local app data / Second device -> Routes to Home when cloud profile exists', (tester) async {

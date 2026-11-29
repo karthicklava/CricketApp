@@ -165,7 +165,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
     state = state.copyWith(isLoading: true, clearErrorMessage: true);
     try {
-      await _repository.upsertProfile(
+      final savedName = await _repository.upsertProfile(
         userId: user.id!,
         displayName: displayName.trim(),
         phone: user.phoneNumber ?? '',
@@ -174,7 +174,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final updatedUser = AuthUser(
         id: user.id,
         phoneNumber: user.phoneNumber,
-        displayName: displayName.trim(),
+        displayName: savedName,
         requiresProfileSetup: false,
         mode: AuthMode.authenticated,
         createdAt: user.createdAt,
@@ -186,7 +186,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
     } catch (e) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: e.toString().replaceAll('Exception: ', ''),
+        errorMessage: e is StateError
+            ? e.message
+            : e.toString().replaceFirst('Exception: ', ''),
       );
       return false;
     }
