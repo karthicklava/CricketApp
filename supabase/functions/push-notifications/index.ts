@@ -1,182 +1,141 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { timingSafeEqual } from "node:crypto";
+import { JWT } from "npm:google-auth-library@9.15.1";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const encoder = new TextEncoder();
 
-interface PushNotificationPayload {
-  notification_id?: string;
-  recipient_profile_id?: string;
-  title: string;
-  body: string;
-  data?: Record<string, string>;
-  notification_type?: string;
-  reference_id?: string;
-  reference_type?: string;
-}
+Deno.serve(async (request) => {
+  if (request.method !== "POST") {
+    return Response.json({ error: "Method not allowed" }, { status: 405 });
+  }
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+  const secret = Deno.env.get("PUSH_WEBHOOK_SECRET");
+  if (!secret || secret.length < 32) {
+    return Response.json({ error: "Webhook authentication is not configured" }, { status: 503 });
+  }
+  const expected = encoder.encode(secret);
+  const supplied = encoder.encode(request.headers.get("x-push-webhook-secret") ?? "");
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const payload = await request.json().catch(() => null);
+  const notificationId = payload?.type === "INSERT" &&
+      payload.schema === "public" && payload.table === "notifications"
+    ? payload.record?.id
+    : payload?.notification_id;
+  if (typeof notificationId !== "string" || !uuidPattern.test(notificationId)) {
+    return Response.json({ error: "A valid notification ID is required" }, { status: 400 });
   }
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    const fcmServerKey = Deno.env.get("FCM_SERVER_KEY") ?? "";
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    );
+    const { data: notification, error: notificationError } = await supabase
+      .from("notifications")
+      .select("id, recipient_profile_id, title, body, notification_type, reference_id, reference_type")
+      .eq("id", notificationId)
+      .maybeSingle();
 
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
-    const body: PushNotificationPayload = await req.json().catch(() => ({} as any));
-    let {
-      notification_id,
-      recipient_profile_id,
-      title,
-      body: messageBody,
-      data = {},
-    } = body;
-
-    // If notification_id is provided, load notification details from database
-    if (notification_id && (!recipient_profile_id || !title || !messageBody)) {
-      const { data: notifRecord, error: notifErr } = await supabase
-        .from("notifications")
-        .select("*")
-        .eq("id", notification_id)
-        .single();
-
-      if (notifErr || !notifRecord) {
-        return new Response(
-          JSON.stringify({ error: "Notification record not found", details: notifErr }),
-          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      recipient_profile_id = notifRecord.recipient_profile_id;
-      title = notifRecord.title;
-      messageBody = notifRecord.body;
-      data = {
-        ...data,
-        ...(typeof notifRecord.data === "object" ? notifRecord.data : {}),
-        notification_id: notifRecord.id,
-        notification_type: notifRecord.notification_type,
-        reference_id: notifRecord.reference_id || "",
-        reference_type: notifRecord.reference_type || "",
-      };
+    if (notificationError) throw new Error("Notification lookup failed");
+    if (!notification) {
+      return Response.json({ error: "Notification not found" }, { status: 404 });
     }
 
-    if (!recipient_profile_id) {
-      return new Response(
-        JSON.stringify({ error: "Missing recipient_profile_id" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // Query active device tokens for the recipient profile
-    const { data: devices, error: deviceErr } = await supabase
+    const { data: devices, error: devicesError } = await supabase
       .from("user_devices")
-      .select("id, fcm_token, platform")
-      .eq("profile_id", recipient_profile_id)
+      .select("id, fcm_token")
+      .eq("profile_id", notification.recipient_profile_id)
       .eq("is_active", true);
 
-    if (deviceErr) {
-      return new Response(
-        JSON.stringify({ error: "Failed to fetch user devices", details: deviceErr }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    if (devicesError) throw new Error("Device lookup failed");
+    if (!devices.length) {
+      return Response.json({ accepted: 0, failed: 0, deactivated: 0 });
     }
 
-    if (!devices || devices.length === 0) {
-      return new Response(
-        JSON.stringify({
-          success: true,
-          delivered_count: 0,
-          message: "No active devices registered for user profile",
-        }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const projectId = Deno.env.get("FCM_PROJECT_ID");
+    const email = Deno.env.get("FCM_CLIENT_EMAIL");
+    const key = Deno.env.get("FCM_PRIVATE_KEY")?.replaceAll("\\n", "\n");
+    if (!projectId || !email || !key) {
+      return Response.json({ error: "FCM sender is not configured" }, { status: 503 });
     }
+    const auth = new JWT({
+      email,
+      key,
+      scopes: ["https://www.googleapis.com/auth/firebase.messaging"],
+    });
+    const { token } = await auth.getAccessToken();
+    if (!token) throw new Error("FCM access token unavailable");
 
-    let sentCount = 0;
-    let failedCount = 0;
-    const tokensToDeactivate: string[] = [];
+    const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`;
+    const data = {
+      notification_id: notification.id,
+      notification_type: notification.notification_type,
+      ...(notification.reference_id == null ? {} : { reference_id: notification.reference_id }),
+      ...(notification.reference_type == null ? {} : { reference_type: notification.reference_type }),
+    };
 
-    // Send push notification to each registered device
+    let accepted = 0;
+    let failed = 0;
+    let deactivated = 0;
     for (const device of devices) {
-      if (!fcmServerKey) {
-        // Mock FCM delivery mode when server key is not configured in local environment
-        sentCount++;
-        continue;
-      }
-
+      let counted = false;
       try {
-        const response = await fetch("https://fcm.googleapis.com/fcm/send", {
+        const response = await fetch(endpoint, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `key=${fcmServerKey}`,
-          },
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({
-            to: device.fcm_token,
-            notification: {
-              title: title,
-              body: messageBody,
-              sound: "default",
+            message: {
+              token: device.fcm_token,
+              notification: { title: notification.title, body: notification.body },
+              data,
+              android: { priority: "HIGH", notification: { sound: "default" } },
+              apns: { payload: { aps: { sound: "default" } } },
             },
-            data: {
-              click_action: "FLUTTER_NOTIFICATION_CLICK",
-              ...data,
-            },
-            priority: "high",
           }),
         });
 
-        const result = await response.json();
-
-        if (result.success === 1) {
-          sentCount++;
-        } else {
-          failedCount++;
-          const errorMsg = result.results?.[0]?.error;
-          // Deactivate stale or unregistered device tokens
-          if (
-            errorMsg === "NotRegistered" ||
-            errorMsg === "InvalidRegistration" ||
-            errorMsg === "MismatchSenderId"
-          ) {
-            tokensToDeactivate.push(device.fcm_token);
-          }
+        if (response.ok) {
+          accepted++;
+          continue;
         }
-      } catch (err) {
-        failedCount++;
+
+        failed++;
+        counted = true;
+        const result = await response.json().catch(() => null);
+        const details = result?.error?.details;
+        const unregistered = response.status === 404 && Array.isArray(details) &&
+          details.some((detail) =>
+            detail?.["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
+            detail.errorCode === "UNREGISTERED"
+          );
+        if (unregistered) {
+          const { data: updated, error } = await supabase.from("user_devices")
+            .update({ is_active: false, updated_at: new Date().toISOString() })
+            .eq("id", device.id)
+            .eq("profile_id", notification.recipient_profile_id)
+            .eq("fcm_token", device.fcm_token)
+            .eq("is_active", true)
+            .select("id");
+          if (error) console.error("Push sender could not deactivate an unregistered token");
+          else deactivated += updated.length;
+        }
+        console.warn("FCM rejected a push", { status: response.status, unregistered });
+      } catch {
+        console.error("Push sender could not complete a device request");
+        if (!counted) failed++;
       }
     }
 
-    // Deactivate stale tokens in background
-    if (tokensToDeactivate.length > 0) {
-      await supabase
-        .from("user_devices")
-        .update({ is_active: false, updated_at: new Date().toISOString() })
-        .in("fcm_token", tokensToDeactivate);
-    }
-
-    return new Response(
-      JSON.stringify({
-        success: true,
-        recipient_profile_id,
-        total_devices: devices.length,
-        sent_count: sentCount,
-        failed_count: failedCount,
-        deactivated_tokens_count: tokensToDeactivate.length,
-      }),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || "Internal server error" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return Response.json({ accepted, failed, deactivated }, {
+      status: accepted === 0 && failed > deactivated ? 502 : 200,
+    });
+  } catch {
+    console.error("Push sender setup or database lookup failed");
+    return Response.json({ error: "Push sender failed" }, { status: 500 });
   }
 });
-
