@@ -235,8 +235,10 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
                         child: PrimaryButton(
                           icon: Icons.person_add_outlined,
                           label: 'Add Players',
-                          onPressed: () => context
-                              .push('/teams/add-players/${widget.team.id}'),
+                          onPressed: () async {
+                            await context.push('/teams/add-players/${widget.team.id}');
+                            if (mounted) await _loadPlayers();
+                          },
                         ),
                       ),
                       const SizedBox(width: 8),
