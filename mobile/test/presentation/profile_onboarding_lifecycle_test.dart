@@ -55,6 +55,11 @@ class MockAuthRepositoryWithProfile extends AuthRepository {
   final SharedPreferences myPrefs;
   Map<String, dynamic>? mockProfile;
   bool lookupUnavailable = false;
+  Map<String, dynamic>? guestProfile;
+  Map<String, String>? submittedPlayingDetails;
+
+  @override
+  Future<Map<String, dynamic>?> fetchGuestProfileSetup() async => guestProfile;
 
   MockAuthRepositoryWithProfile(
     this.myPrefs, {
@@ -74,7 +79,9 @@ class MockAuthRepositoryWithProfile extends AuthRepository {
     required String userId,
     required String displayName,
     required String phone,
+    Map<String, String>? playingDetails,
   }) async {
+    submittedPlayingDetails = playingDetails;
     mockProfile = {
       'id': 'profile_uuid_123',
       'firebase_uid': userId,
@@ -419,56 +426,83 @@ void main() {
       expect(find.text('Create your TurfScore profile'), findsNothing);
     });
 
-    testWidgets('TEST 4: New user completes Profile Setup -> Navigates to Home', (tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+    for (final hasGuestHistory in [false, true]) {
+      testWidgets('New signup with guest history: $hasGuestHistory', (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
 
-      final mockAuth = MockAuthServiceForLifecycle(
-        const AuthUser(id: 'fb_user_1', phoneNumber: '+919876543210', mode: AuthMode.authenticated),
-      );
-      final repo = MockAuthRepositoryWithProfile(prefs, authService: mockAuth, mockProfile: null);
+        final mockAuth = MockAuthServiceForLifecycle(
+          const AuthUser(id: 'fb_user_1', phoneNumber: '+919876543210', mode: AuthMode.authenticated),
+        );
+        final repo = MockAuthRepositoryWithProfile(prefs, authService: mockAuth, mockProfile: null);
 
-      final router = GoRouter(
-        initialLocation: '/auth/profile-setup',
-        routes: [
-          GoRoute(path: '/auth/profile-setup', builder: (_, __) => const ProfileSetupScreen()),
-          GoRoute(path: '/', builder: (_, __) => const Scaffold(body: Text('Home Screen'))),
-        ],
-      );
+        if (hasGuestHistory) {
+          repo.guestProfile = {
+            'name': 'Historical Player',
+            'role': 'allRounder',
+            'batting_style': 'leftHand',
+            'bowling_style': 'leftArmSpin',
+          };
+        }
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPrefsProvider.overrideWithValue(prefs),
-            authRepositoryProvider.overrideWithValue(repo),
-            authNotifierProvider.overrideWith((ref) => AuthNotifier(
-                  repo,
-                  const AuthState(
-                    mode: AuthMode.authenticated,
-                    user: AuthUser(id: 'fb_user_1', phoneNumber: '+919876543210', mode: AuthMode.authenticated),
-                  ),
-                )),
+        final router = GoRouter(
+          initialLocation: '/auth/profile-setup',
+          routes: [
+            GoRoute(path: '/auth/profile-setup', builder: (_, __) => const ProfileSetupScreen()),
+            GoRoute(path: '/', builder: (_, __) => const Scaffold(body: Text('Home Screen'))),
           ],
-          child: MaterialApp.router(routerConfig: router),
-        ),
-      );
+        );
 
-      expect(find.text('Create your TurfScore profile'), findsOneWidget);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPrefsProvider.overrideWithValue(prefs),
+              authRepositoryProvider.overrideWithValue(repo),
+              authNotifierProvider.overrideWith((ref) => AuthNotifier(
+                    repo,
+                    const AuthState(
+                      mode: AuthMode.authenticated,
+                      user: AuthUser(id: 'fb_user_1', phoneNumber: '+919876543210', mode: AuthMode.authenticated),
+                    ),
+                  )),
+            ],
+            child: MaterialApp.router(routerConfig: router),
+          ),
+        );
 
-      // Enter name
-      await tester.enterText(find.byType(TextFormField).first, 'Rohit Sharma');
-      await tester.pumpAndSettle();
+        await tester.pumpAndSettle();
+        expect(find.text('Create your TurfScore profile'), findsOneWidget);
 
-      // Tap Continue button
-      await tester.ensureVisible(find.text('Continue'));
-      await tester.tap(find.text('Continue'));
-      await tester.pumpAndSettle();
+        final nameField = find.byType(TextFormField).first;
+        if (hasGuestHistory) {
+          expect(tester.widget<TextFormField>(nameField).controller!.text, 'Historical Player');
+          expect(tester.widget<EditableText>(find.byType(EditableText)).readOnly, isTrue);
+          await tester.tap(find.text('Batter'));
+          await tester.pumpAndSettle();
+        } else {
+          await tester.enterText(nameField, 'Rohit Sharma');
+          await tester.pumpAndSettle();
+        }
 
-      // Should be on Home Screen
-      expect(find.text('Home Screen'), findsOneWidget);
-      expect(repo.mockProfile?['display_name'], equals('Rohit Sharma'));
-    });
+        // Tap Continue button
+        await tester.ensureVisible(find.text('Continue'));
+        await tester.tap(find.text('Continue'));
+        await tester.pumpAndSettle();
+
+        // Should be on Home Screen
+        expect(find.text('Home Screen'), findsOneWidget);
+        expect(repo.mockProfile?['display_name'],
+            hasGuestHistory ? 'Historical Player' : 'Rohit Sharma');
+        if (hasGuestHistory) {
+          expect(repo.submittedPlayingDetails, {
+            'p_role': 'batter',
+            'p_batting_style': 'leftHand',
+            'p_bowling_style': 'leftArmSpin',
+          });
+        }
+      });
+    }
 
     testWidgets('TEST 5: App cold start with existing session -> Resolves cloud profile synchronously', (tester) async {
       final mockAuth = MockAuthServiceForLifecycle(

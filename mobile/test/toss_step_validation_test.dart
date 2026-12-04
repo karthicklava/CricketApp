@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:cricket_scorer/data/local/database.dart';
 import 'package:cricket_scorer/presentation/matches/widgets/digital_coin_toss_widget.dart';
 
 void main() {
-  testWidgets('DigitalCoinTossWidget callback is fired only when toss is completed', (tester) async {
+  testWidgets(
+      'DigitalCoinTossWidget callback is fired only when toss is completed',
+      (tester) async {
     DigitalCoinTossResult? tossResult;
-    bool confirmTossCalled = false;
     bool tossResetCalled = false;
 
     tester.view.physicalSize = const Size(800, 1200);
@@ -28,36 +28,33 @@ void main() {
               tossResetCalled = true;
               tossResult = null;
             },
-            onConfirmToss: () {
-              confirmTossCalled = true;
-            },
           ),
         ),
       ),
     );
 
-    // Initial State: "WHO WILL CALL?"
-    expect(find.text('WHO WILL CALL?'), findsOneWidget);
+    // Initial State: "Who will call?"
+    expect(find.text('Who will call?'), findsOneWidget);
     expect(tossResult, isNull);
 
     // Select Team Alpha as calling team
     await tester.tap(find.text('Team Alpha'));
     await tester.pumpAndSettle();
 
-    // Stage 2 State: "CHOOSE YOUR CALL"
-    expect(find.text('CHOOSE YOUR CALL'), findsOneWidget);
+    // Stage 2 State: "Choose your call"
+    expect(find.text('Choose your call'), findsOneWidget);
     expect(tossResult, isNull);
 
     // Select HEADS
-    await tester.tap(find.text('HEADS'));
+    await tester.tap(find.text('Heads'));
     await tester.pumpAndSettle();
 
-    // Stage 3 State: "FLIP THE COIN"
-    expect(find.text('FLIP THE COIN'), findsOneWidget);
+    // Stage 3 State: "Flip coin"
+    expect(find.text('Flip coin'), findsOneWidget);
     expect(tossResult, isNull);
 
     // Execute Coin Flip
-    await tester.tap(find.text('FLIP THE COIN'));
+    await tester.tap(find.text('Flip coin'));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 1400));
     await tester.pumpAndSettle();
@@ -67,18 +64,18 @@ void main() {
     expect(tossResult!.tossCallingTeamId, 'team_a');
     expect(tossResult!.tossCall, 'HEADS');
 
-    // Tap Re-Toss
-    await tester.ensureVisible(find.text('Re-Toss'));
-    await tester.tap(find.text('Re-Toss'));
+    // Tap Re-toss
+    await tester.ensureVisible(find.text('Re-toss'));
+    await tester.tap(find.text('Re-toss'));
     await tester.pumpAndSettle();
 
-    // Confirm Re-Toss in bottom sheet
-    await tester.tap(find.widgetWithText(FilledButton, 'Re-Toss'));
+    // Confirm Re-toss in bottom sheet
+    await tester.tap(find.widgetWithText(FilledButton, 'Re-toss'));
     await tester.pumpAndSettle();
 
     // Must reset toss state and fire onTossReset
     expect(tossResetCalled, isTrue);
     expect(tossResult, isNull);
-    expect(find.text('WHO WILL CALL?'), findsOneWidget);
+    expect(find.text('Who will call?'), findsOneWidget);
   });
 }

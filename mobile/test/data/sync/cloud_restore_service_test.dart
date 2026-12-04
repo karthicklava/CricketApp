@@ -15,12 +15,35 @@ import 'package:cricket_scorer/data/sync/guest_backup_service.dart';
 class MockSupabaseClient extends Fake implements SupabaseClient {
   final Map<String, List<Map<String, dynamic>>> tables;
 
-  MockSupabaseClient(this.tables);
+  final Map<String, dynamic>? participantDirectory;
+  List<String>? requestedParticipantMatchIds;
+
+  MockSupabaseClient(this.tables, {this.participantDirectory});
+
+  @override
+  PostgrestFilterBuilder<T> rpc<T>(String fn, {
+    Map<String, dynamic>? params,
+    get = false,
+  }) {
+    expect(fn, 'get_participant_scorecard_directory_rpc');
+    requestedParticipantMatchIds = params!['p_match_ids'] as List<String>;
+    return _MockRpcResult<T>(participantDirectory as T);
+  }
 
   @override
   SupabaseQueryBuilder from(String table) {
     return MockSupabaseQueryBuilder(tables[table] ?? []);
   }
+}
+
+class _MockRpcResult<T> extends Fake implements PostgrestFilterBuilder<T> {
+  final T value;
+
+  _MockRpcResult(this.value);
+
+  @override
+  Future<R> then<R>(FutureOr<R> Function(T value) onValue, {Function? onError}) =>
+      Future.value(value).then(onValue, onError: onError);
 }
 
 class MockSupabaseQueryBuilder extends Fake implements SupabaseQueryBuilder {
@@ -433,6 +456,81 @@ void main() {
       expect(restored.name, 'Away XI');
       expect(restored.syncStatus, 'synced');
       expect(await db.getAllMatches(), hasLength(1));
+    });
+
+    test('locally deleted draft is skipped even when cloud restore still returns it', () async {
+      const deletedDraftId = 'deleted-draft';
+      final matches = mockCloudTables['matches']!;
+      matches.add({
+        ...matches.first,
+        'id': deletedDraftId,
+        'match_name': 'Draft to remove',
+        'status': 'draft',
+      });
+      final service = CloudRestoreService(db, client: MockSupabaseClient(mockCloudTables));
+      expect((await service.restoreUserData(profileId)).isSuccess, isTrue);
+      expect(await db.getMatchById(deletedDraftId), isNotNull);
+
+      await db.deleteDraftMatch(deletedDraftId, syncDeletion: true);
+      final deletion = (await db.getPendingSyncItems()).single;
+      expect(deletion.entityType, 'match');
+      expect(deletion.operation, 'delete');
+      expect(deletion.matchId, deletedDraftId);
+
+      final pendingRestore = await service.restoreUserData(profileId);
+      expect(pendingRestore.isSuccess, isTrue);
+      expect(pendingRestore.matchesRestored, 1);
+      expect(await db.getMatchById(deletedDraftId), isNull);
+
+      await db.updateSyncItemStatus(deletion.id, 'synced');
+      final staleRestore = await service.restoreUserData(profileId);
+      expect(staleRestore.isSuccess, isTrue);
+      expect(await db.getMatchById(deletedDraftId), isNull);
+      expect(await db.getMatchById(matchId), isNotNull);
+    });
+
+    test('participant restores a completed scorecard without importing other teams or private players', () async {
+      const verifiedPhone = '+15550000003';
+      final directory = {
+        'teams': [
+          for (final team in mockCloudTables['teams']!)
+            {'id': team['id'], 'name': team['name'], 'short_name': team['short_name']},
+        ],
+        'players': [
+          for (final player in mockCloudTables['players']!)
+            {
+              'id': player['id'],
+              'display_name': player['display_name'],
+              if (player['id'] == p1) 'phone_normalized': verifiedPhone,
+            },
+        ],
+      };
+      final expectedTeamA = mockCloudTables['teams']!.first['name'];
+      final expectedPlayer = mockCloudTables['players']!.firstWhere((p) => p['id'] == p1)['display_name'];
+      mockCloudTables['matches']!.single['created_by_profile_id'] = 'scorer-account';
+      for (final team in mockCloudTables['teams']!) {
+        team['owner_profile_id'] = 'scorer-account';
+      }
+      mockCloudTables['players']!.clear();
+
+      final client = MockSupabaseClient(
+        mockCloudTables,
+        participantDirectory: directory,
+      );
+      final result = await CloudRestoreService(db, client: client).restoreUserData(profileId);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.matchesRestored, 1);
+      expect(client.requestedParticipantMatchIds, [matchId]);
+      expect(await db.getAllTeams(), isEmpty);
+      final localPlayer = (await db.getAllPlayers()).single;
+      expect(localPlayer.id, p1);
+      expect(localPlayer.phone, verifiedPhone);
+      final scorecard = await MatchRepository(db).getMatchState(matchId);
+      expect(scorecard!.teamA.name, expectedTeamA);
+      expect(scorecard.teamA.players.firstWhere((player) => player.id == p1).name, expectedPlayer);
+      expect((await db.getRecentMatches()).single.id, matchId);
+      expect(await db.hasActiveMatch(), isFalse);
     });
 
     test('account change during restore rolls back the SQLite snapshot', () async {

@@ -95,7 +95,7 @@ void main() {
       expect(profileItem.payloadJson.contains('"display_name":"Guest User"'), isFalse);
     });
 
-    test('SignOut clears local SQLite dataset to ensure Guest mode data isolation', () async {
+    test('Sign out preserves a populated database and its active account', () async {
       // 1. Authenticated user creates data in local DB
       await db.createTeam(
         TeamsTableCompanion(
@@ -123,25 +123,32 @@ void main() {
         const AuthUser(id: 'fb_uid_1', phoneNumber: '+919876543210', displayName: 'Karthick', mode: AuthMode.authenticated),
       );
       final repo = AuthRepository(prefs, authService: mockAuth, db: db);
-      await repo.signOut();
+      await expectLater(repo.signOut(), throwsStateError);
+      expect(mockAuth.getCurrentUser()?.id, 'fb_uid_1');
+      expect(await db.getAllTeams(), hasLength(1));
+      expect(await db.getAllPlayers(), hasLength(1));
+    });
 
-      // 3. Verify SQLite tables are cleared for guest mode
-      expect((await db.getAllTeams()).isEmpty, isTrue);
-      expect((await db.getAllPlayers()).isEmpty, isTrue);
-
-      // 4. Guest mode creates a new guest team
-      await db.createTeam(
-        TeamsTableCompanion(
-          id: const drift.Value('guest_team_1'),
-          name: const drift.Value('Guest Only Team'),
-          shortName: const drift.Value('GOT'),
-          createdAt: drift.Value(DateTime.now().millisecondsSinceEpoch),
+    test('Sign out preserves a failed undo even when no scorecard rows remain',
+        () async {
+      await db.into(db.syncQueueTable).insert(
+        const SyncQueueTableCompanion(
+          entityType: drift.Value('delivery'),
+          operation: drift.Value('delete'),
+          status: drift.Value('permanent_failure'),
         ),
       );
 
-      final guestTeams = await db.getAllTeams();
-      expect(guestTeams.length, equals(1));
-      expect(guestTeams.first.name, equals('Guest Only Team'));
+      final mockAuth = MockAuthForIsolation(
+        const AuthUser(id: 'fb_uid_1', mode: AuthMode.authenticated),
+      );
+      final repo = AuthRepository(prefs, authService: mockAuth, db: db);
+
+      await expectLater(repo.signOut(), throwsStateError);
+      expect(mockAuth.getCurrentUser()?.id, 'fb_uid_1');
+      final queue = await db.getSyncQueueItemsForRecovery();
+      expect(queue.single.operation, 'delete');
+      expect(queue.single.status, 'permanent_failure');
     });
   });
 }

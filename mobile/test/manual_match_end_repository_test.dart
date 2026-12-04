@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'package:cricket_scorer/data/local/database.dart';
 import 'package:cricket_scorer/data/repositories/match_repository.dart';
@@ -56,6 +58,52 @@ void main() {
         openingNonStrikerId: 'a2',
         openingBowlerId: 'b1',
       );
+
+  test('normal completion queues a single result and preserves its ledger', () async {
+    final engine = scoring();
+    engine.recordDelivery(
+      eventId: 'ball',
+      scorerDeviceId: 'device',
+      runsBatter: 3,
+    );
+    final completed = engine.state.copyWith(
+      status: MatchStatus.completed,
+      endedAt: 100,
+      result: const MatchResult(
+        winnerTeamId: 'a',
+        resultString: 'Alpha won by 3 runs',
+        winByRuns: 3,
+      ),
+    );
+
+    await repository.persistState(completed);
+    await repository.persistState(completed);
+    final operation = (await database.getPendingSyncItems())
+        .where((item) => item.entityType == 'match_end')
+        .single;
+    final payload = jsonDecode(operation.payloadJson) as Map;
+    expect(payload['ended_manually'], isFalse);
+    expect(payload['status'], 'completed');
+    expect(payload['result_text'], 'Alpha won by 3 runs');
+    expect(payload['loser_team_id'], 'b');
+    expect(payload['delivery_ids'], ['ball']);
+  });
+
+  test('recovers an older completion only for a scorer-owned active match', () async {
+    final completed = scoring().state.copyWith(
+      status: MatchStatus.completed,
+      endedAt: 100,
+      result: const MatchResult(winnerTeamId: '', resultString: 'Match Tied', isTie: true),
+    );
+    await database.saveCompletedSnapshotAndAwards(
+      'match', jsonEncode(completed.toJson()), completed.endedAt, [],
+    );
+    expect(await database.recoverNormalMatchCompletions({'other'}), 0);
+    expect(await database.recoverNormalMatchCompletions({'match'}), 1);
+    expect(await database.recoverNormalMatchCompletions({'match'}), 0);
+    final operation = (await database.getPendingSyncItems()).single;
+    expect(jsonDecode(operation.payloadJson)['result_type'], 'tie');
+  });
 
   test('offline abandonment is atomic, historical and releases lock', () async {
     final engine = scoring();

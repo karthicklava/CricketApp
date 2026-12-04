@@ -119,12 +119,12 @@ class CloudRestoreService {
       debugPrint(
           '[TurfScore][CLOUD_RESTORE][FETCH] table=team_players count=${cloudTeamPlayers.length}');
 
-      // 4. Fetch Matches
+      // RLS exposes owned matches and completed scorecards shared with players.
       onProgress?.call('Restoring matches...');
       final matchesResponse = await client
           .from('matches')
           .select()
-          .eq('created_by_profile_id', profileId)
+          .or('created_by_profile_id.eq.$profileId,status.eq.completed')
           .filter('deleted_at', 'is', null);
       final cloudMatches =
           List<Map<String, dynamic>>.from(matchesResponse as List);
@@ -132,6 +132,31 @@ class CloudRestoreService {
           '[TurfScore][CLOUD_RESTORE][FETCH] table=matches count=${cloudMatches.length}');
 
       final matchIds = cloudMatches.map((m) => m['id'] as String).toList();
+      final sharedMatchIds = cloudMatches
+          .where((match) => match['created_by_profile_id'] != profileId)
+          .map((match) => match['id'] as String)
+          .toList();
+      final scorecardTeams = {for (final team in cloudTeams) team['id']: team};
+      final scorecardPlayers = {for (final player in cloudPlayers) player['id']: player};
+      if (sharedMatchIds.isNotEmpty) {
+        final directory = await client.rpc(
+          'get_participant_scorecard_directory_rpc',
+          params: {'p_match_ids': sharedMatchIds},
+        ) as Map;
+        for (final team in List<Map<String, dynamic>>.from(directory['teams'] as List)) {
+          scorecardTeams.putIfAbsent(team['id'], () => team);
+        }
+        for (final player in List<Map<String, dynamic>>.from(directory['players'] as List)) {
+          if (scorecardPlayers.containsKey(player['id'])) continue;
+          scorecardPlayers[player['id']] = player;
+          // Only the signed-in user's own historical aliases belong in their
+          // local player directory. Other names stay inside the scorecard.
+          if (player['phone_normalized'] != null) cloudPlayers.add(player);
+        }
+      }
+
+      final scorecardPlayerRows = scorecardPlayers.values.toList();
+      final scorecardTeamRows = scorecardTeams.values.toList();
 
       // 5. Fetch Innings
       List<Map<String, dynamic>> cloudInnings = [];
@@ -218,8 +243,8 @@ class CloudRestoreService {
           snapshots[id] = _buildReconstructedStateJson(
             match: match,
             innings: innings,
-            cloudPlayers: cloudPlayers,
-            cloudTeams: cloudTeams,
+            cloudPlayers: scorecardPlayerRows,
+            cloudTeams: scorecardTeamRows,
             matchPlayers: cloudMatchPlayers.where((p) => p['match_id'] == id),
             cloudDeliveries: deliveries,
           );
@@ -229,13 +254,27 @@ class CloudRestoreService {
       }
 
       onProgress?.call('Saving restored data locally...');
+      final locallyDeletedDrafts = <String>{};
       await _db.transaction(() async {
         if (isCurrentAccount?.call() == false) {
           throw StateError('Account changed during cloud restore.');
         }
+        final deletedDraftIds = await _db.deletedDraftIds(matchIds);
+        locallyDeletedDrafts.addAll(
+          cloudMatches
+              .where((row) =>
+                  AppDatabase.draftStatuses.contains(row['status'] ?? 'draft') &&
+                  deletedDraftIds.contains(row['id']))
+              .map((row) => row['id'] as String),
+        );
+        cloudMatches.removeWhere((row) => locallyDeletedDrafts.contains(row['id']));
+        skippedMatches.removeWhere((id, _) => locallyDeletedDrafts.contains(id));
+
         final pending = await (_db.select(_db.syncQueueTable)
               ..where((q) =>
-                  q.matchId.isIn(matchIds) & q.status.equals('synced').not()))
+                  q.matchId.isIn(matchIds) &
+                  q.status.equals('synced').not() &
+                  (q.entityType.equals('match') & q.operation.equals('delete')).not()))
             .get();
         for (final item in pending) {
           skippedMatches.putIfAbsent(
@@ -253,6 +292,7 @@ class CloudRestoreService {
             .get();
         final matchesWithMissingLocalEvents = <String>{};
         for (final event in localDeliveries) {
+          if (locallyDeletedDrafts.contains(event.matchId)) continue;
           if (!knownCloudEvents.contains((event.matchId, event.eventId)) &&
               matchesWithMissingLocalEvents.add(event.matchId)) {
             // Identify the local evidence that needs to be preserved.
@@ -286,7 +326,8 @@ class CloudRestoreService {
 
         for (final row in deletedDeliveries) {
           final matchId = row['match_id'] as String;
-          if (skippedMatches.containsKey(matchId)) continue;
+          if (skippedMatches.containsKey(matchId) ||
+              locallyDeletedDrafts.contains(matchId)) continue;
           await (_db.delete(_db.deliveriesTable)
                 ..where((d) =>
                     d.matchId.equals(matchId) &
@@ -357,7 +398,8 @@ class CloudRestoreService {
 
         // Step 4: Upsert Deliveries
         for (final d in cloudDeliveries) {
-          if (skippedMatches.containsKey(d['match_id'])) continue;
+          if (skippedMatches.containsKey(d['match_id']) ||
+              locallyDeletedDrafts.contains(d['match_id'])) continue;
           final cloudInnId = d['innings_id'] as String;
           final localInnId = inningsIdMap[cloudInnId] ?? cloudInnId;
           final matchId = d['match_id'] as String;
@@ -405,7 +447,8 @@ class CloudRestoreService {
         // Step 5: Upsert Match Squad Members
         for (final sm in cloudMatchPlayers) {
           final matchId = sm['match_id'] as String;
-          if (skippedMatches.containsKey(matchId)) continue;
+          if (skippedMatches.containsKey(matchId) ||
+              locallyDeletedDrafts.contains(matchId)) continue;
           final playerId = sm['player_id'] as String;
           await _db.into(_db.matchSquadMembersTable).insertOnConflictUpdate(
                 MatchSquadMembersTableCompanion(
@@ -458,7 +501,7 @@ class CloudRestoreService {
                   allowConsecutiveOvers:
                       Value(m['allow_consecutive_overs'] as bool? ?? false),
                   venueName: Value(m['venue_name'] as String?),
-                  scheduledAt: Value(_parseEpochMs(m['match_date'])),
+                  scheduledAt: Value(_parseEpochMs(m['match_date'] ?? m['created_at'])),
                   startedAt: Value(_parseEpochMsNullable(m['started_at'])),
                   endedAt: Value(_parseEpochMsNullable(m['ended_at'])),
                   status: Value(m['status'] as String? ?? 'draft'),
@@ -510,7 +553,9 @@ class CloudRestoreService {
           ? 'Your TurfScore data is ready.'
           : 'Some matches need reconciliation.');
       int restoredRows(List<Map<String, dynamic>> rows) => rows
-          .where((row) => !skippedMatches.containsKey(row['match_id']))
+          .where((row) =>
+              !skippedMatches.containsKey(row['match_id']) &&
+              !locallyDeletedDrafts.contains(row['match_id']))
           .length;
       debugPrint('[TurfScore][CLOUD_RESTORE][RESULT] '
           'matchesRestored=${cloudMatches.length - skippedMatches.length} '

@@ -36,13 +36,23 @@ void main() {
     expect(source, contains('_eligibleABowlers : _eligibleBBowlers'));
   });
 
+  test('a shared player blocks squad progression and match start', () {
+    expect(source, contains('_selectedASquad.intersection(_selectedBSquad)'));
+    expect(source, contains('_SquadReadinessItem(false, sharedPlayerIssue)'));
+    final start = source.indexOf('void _startMatch()');
+    final guard = source.indexOf('_showSetupIssue(sharedPlayerIssue)', start);
+    final create = source.indexOf('CricketScoringEngine.createMatch', start);
+    expect(guard, greaterThan(start));
+    expect(guard, lessThan(create));
+  });
+
   test('review step summarizes setup and gates Start Match on readiness', () {
     expect(source, contains("ValueKey('premium-match-review')"));
     expect(source, contains("ValueKey('review-match-banner')"));
-    expect(source, contains("ValueKey('review-match-summary')"));
+    expect(source, contains("ValueKey('review-openers')"));
     expect(source, contains("ValueKey('review-squads')"));
     expect(source, contains("ValueKey('review-match-rules')"));
-    expect(source, contains("ValueKey('review-ready-status')"));
+    expect(source, isNot(contains("ValueKey('review-ready-status')")));
     expect(source, contains('ExpansionTile('));
     expect(source, contains('_currentStep == 5 && !_reviewIsReady'));
     expect(source, isNot(contains('Ready to begin live scoring session!')));

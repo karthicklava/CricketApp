@@ -82,6 +82,8 @@ class NotificationState {
 
 final notificationNotifierProvider =
     StateNotifierProvider<NotificationNotifier, NotificationState>((ref) {
+  // Reset the feed when authentication finishes or the active account changes.
+  ref.watch(authNotifierProvider.select((auth) => (auth.mode, auth.user?.id)));
   final repo = ref.watch(notificationRepositoryProvider);
   final pushService = ref.watch(pushNotificationServiceProvider);
   return NotificationNotifier(repo: repo, pushService: pushService, ref: ref);
@@ -97,6 +99,7 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
   final PushNotificationService _pushService;
   final Ref _ref;
   StreamSubscription<CloudNotification>? _pushSubscription;
+  Future<void>? _activeLoad;
 
   NotificationNotifier({
     required NotificationRepository repo,
@@ -113,6 +116,8 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
   void _listenToLiveNotifications() {
     _pushSubscription =
         _pushService.onNotificationReceived.listen((notification) {
+      if (_ref.read(authNotifierProvider).mode != AuthMode.authenticated) return;
+      if (state.notifications.any((item) => item.id == notification.id)) return;
       // Prepend live incoming notification
       final updatedList = [notification, ...state.notifications];
       state = state.copyWith(
@@ -122,7 +127,10 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
     });
   }
 
-  Future<void> loadNotifications() async {
+  Future<void> loadNotifications() =>
+      _activeLoad ??= _loadNotifications().whenComplete(() => _activeLoad = null);
+
+  Future<void> _loadNotifications() async {
     final authState = _ref.read(authNotifierProvider);
     if (authState.mode != AuthMode.authenticated) {
       // In guest or unauthenticated mode, keep empty state safely
@@ -133,13 +141,16 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
       final list = await _repo.getNotifications();
+      if (!mounted) return;
       final unread = await _repo.getUnreadCount();
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         notifications: list,
         unreadCount: unread,
       );
     } catch (e) {
+      if (!mounted) return;
       debugPrint('[TurfScore:NotificationNotifier] Error loading notifications: $e');
       state = state.copyWith(
         isLoading: false,

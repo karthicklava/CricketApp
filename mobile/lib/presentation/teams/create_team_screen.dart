@@ -87,7 +87,6 @@ class _CreateTeamScreenState extends ConsumerState<CreateTeamScreen> {
               name: name,
               shortName: shortName,
               city: _cityController.text.trim(),
-              color: _selectedColor,
             );
       }
 
@@ -159,50 +158,52 @@ class _CreateTeamScreenState extends ConsumerState<CreateTeamScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
-                    const Text('Team badge colour',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
-                      children: const {
-                        '#0F5132': 'Forest',
-                        '#DC3545': 'Red',
-                        '#0D6EFD': 'Blue',
-                        '#6F42C1': 'Purple',
-                        '#FFC107': 'Gold',
-                        '#FD7E14': 'Orange',
-                      }.entries.map((entry) {
-                        final colour = Color(
-                            int.parse(entry.key.substring(1), radix: 16) |
-                                0xFF000000);
-                        final selected = _selectedColor == entry.key;
-                        return Semantics(
-                          selected: selected,
-                          child: IconButton(
-                            tooltip: entry.value,
-                            onPressed: () =>
-                                setState(() => _selectedColor = entry.key),
-                            constraints: const BoxConstraints.tightFor(
-                                width: 48, height: 48),
-                            icon: CircleAvatar(
-                              backgroundColor: colour,
-                              foregroundColor:
-                                  ThemeData.estimateBrightnessForColor(
-                                              colour) ==
-                                          Brightness.dark
-                                      ? Colors.white
-                                      : AppColors.textPrimary,
-                              radius: 15,
-                              child: selected
-                                  ? const Icon(Icons.check, size: 16)
-                                  : null,
+                    if (isEditing) ...[
+                      const Text('Team badge colour',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: const {
+                          '#0F5132': 'Forest',
+                          '#DC3545': 'Red',
+                          '#0D6EFD': 'Blue',
+                          '#6F42C1': 'Purple',
+                          '#FFC107': 'Gold',
+                          '#FD7E14': 'Orange',
+                        }.entries.map((entry) {
+                          final colour = Color(
+                              int.parse(entry.key.substring(1), radix: 16) |
+                                  0xFF000000);
+                          final selected = _selectedColor == entry.key;
+                          return Semantics(
+                            selected: selected,
+                            child: IconButton(
+                              tooltip: entry.value,
+                              onPressed: () =>
+                                  setState(() => _selectedColor = entry.key),
+                              constraints: const BoxConstraints.tightFor(
+                                  width: 48, height: 48),
+                              icon: CircleAvatar(
+                                backgroundColor: colour,
+                                foregroundColor:
+                                    ThemeData.estimateBrightnessForColor(
+                                                colour) ==
+                                            Brightness.dark
+                                        ? Colors.white
+                                        : AppColors.textPrimary,
+                                radius: 15,
+                                child: selected
+                                    ? const Icon(Icons.check, size: 16)
+                                    : null,
+                              ),
                             ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 24),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 24),
+                    ],
 
                     // Actions
                     SizedBox(

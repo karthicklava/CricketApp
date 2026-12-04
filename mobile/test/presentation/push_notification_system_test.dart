@@ -55,6 +55,7 @@ class FakeNotificationRepository extends NotificationRepository {
   final List<String> deactivatedTokens = [];
   final List<String> markedReadIds = [];
   bool markAllCalled = false;
+  int preferenceReads = 0;
 
   FakeNotificationRepository({
     List<CloudNotification>? initialNotifications,
@@ -100,6 +101,7 @@ class FakeNotificationRepository extends NotificationRepository {
 
   @override
   Future<NotificationPreferences?> getPreferences() async {
+    preferenceReads++;
     return mockPreferences ?? NotificationPreferences.defaults('profile_test_123');
   }
 
@@ -365,6 +367,54 @@ void main() {
       expect(find.text('Added to Team Bangalore Strikers'), findsNothing);
     });
 
+    testWidgets('opening the feed reloads a previously cached empty list',
+        (tester) async {
+      final repo = FakeNotificationRepository();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          sharedPrefsProvider.overrideWithValue(preferences),
+          authNotifierProvider.overrideWith(
+            (ref) => AuthNotifier(
+              authRepository,
+              const AuthState(
+                mode: AuthMode.authenticated,
+                user: AuthUser(id: 'auth_user_1', mode: AuthMode.authenticated),
+              ),
+            ),
+          ),
+          notificationRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(
+          home: Consumer(builder: (context, ref, child) {
+            ref.watch(unreadNotificationCountProvider);
+            return Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (context) => const NotificationsScreen(),
+                  ),
+                ),
+                child: const Text('Open feed'),
+              ),
+            );
+          }),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      repo.mockNotifications = [sampleNotifications.first];
+      repo.mockUnreadCount = 1;
+      await tester.tap(find.text('Open feed'));
+      await tester.pumpAndSettle();
+      expect(find.text('Added to Team Bangalore Strikers'), findsOneWidget);
+      expect(find.text('View details'), findsNothing);
+      await tester.tap(find.text('Mark as read'));
+      await tester.pumpAndSettle();
+      expect(repo.markedReadIds, ['notif_1']);
+      expect(find.text('Added to Team Bangalore Strikers'), findsOneWidget);
+      expect(find.text('Mark as read'), findsNothing);
+    });
+
     testWidgets('Authenticated user sees notification list and can filter and mark read', (tester) async {
       final fakeRepo = FakeNotificationRepository(
         initialNotifications: List.from(sampleNotifications),
@@ -398,6 +448,7 @@ void main() {
       // Notifications rendered
       expect(find.text('Added to Team Bangalore Strikers'), findsOneWidget);
       expect(find.text('Match Completed: Strikers vs Warriors'), findsOneWidget);
+      expect(find.text('View details'), findsNothing);
       expect(find.text('Half-Century Milestone!'), findsOneWidget);
 
       // Filter chips present
@@ -449,6 +500,25 @@ void main() {
 
       await tester.pumpAndSettle();
       expect(find.text('5'), findsOneWidget);
+    });
+
+    testWidgets('guest notification settings does not query preferences', (tester) async {
+      final repo = FakeNotificationRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authNotifierProvider.overrideWith(
+              (ref) => AuthNotifier(authRepository, AuthState.guest()),
+            ),
+            notificationRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: const MaterialApp(home: NotificationPreferencesScreen()),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in required'), findsOneWidget);
+      expect(repo.preferenceReads, 0);
     });
 
     testWidgets('NotificationPreferencesScreen allows toggling category preferences', (tester) async {

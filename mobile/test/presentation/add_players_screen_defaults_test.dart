@@ -1,3 +1,6 @@
+import 'package:cricket_scorer/core/auth/auth_notifier.dart';
+import 'package:cricket_scorer/core/auth/auth_repository.dart';
+import 'package:cricket_scorer/core/auth/auth_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +10,8 @@ import 'package:drift/native.dart';
 import 'package:cricket_scorer/main.dart';
 import 'package:cricket_scorer/data/local/database.dart';
 import 'package:cricket_scorer/presentation/teams/add_players_screen.dart';
+
+class _UnusedAuthRepository extends Fake implements AuthRepository {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -36,6 +41,8 @@ void main() {
     });
 
     testWidgets('Add Players screen defaults to Add Guest Player flow', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -49,6 +56,10 @@ void main() {
       );
 
       await tester.pumpAndSettle();
+
+      expect(find.text('Team Squad'), findsOneWidget);
+      expect(find.text('Needs assignment'), findsNWidgets(2));
+      expect(find.text('Done'), findsOneWidget);
 
       // Verify that "Add Guest Player" and "Add from TurfScore" are rendered
       expect(find.text('Add Guest Player'), findsWidgets);
@@ -65,6 +76,13 @@ void main() {
           overrides: [
             sharedPrefsProvider.overrideWithValue(prefs),
             databaseProvider.overrideWithValue(db),
+            authNotifierProvider.overrideWith((ref) => AuthNotifier(
+              _UnusedAuthRepository(),
+              AuthState.authenticated(const AuthUser(
+                id: 'scorer',
+                mode: AuthMode.authenticated,
+              )),
+            )),
           ],
           child: const MaterialApp(
             home: AddPlayersScreen(teamId: 'team_default_test'),
@@ -82,6 +100,31 @@ void main() {
       expect(find.text('Add an existing TurfScore player using their registered phone number.'), findsOneWidget);
       expect(find.text('Find Player'), findsOneWidget);
       expect(find.text('+91 '), findsOneWidget);
+    });
+    testWidgets('Guest is prompted to sign in before player search', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPrefsProvider.overrideWithValue(prefs),
+            databaseProvider.overrideWithValue(db),
+            authNotifierProvider.overrideWith((ref) => AuthNotifier(
+              _UnusedAuthRepository(),
+              AuthState.guest(),
+            )),
+          ],
+          child: const MaterialApp(
+            home: AddPlayersScreen(teamId: 'team_default_test'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add from TurfScore'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sign in to search registered players.'), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Sign in'), findsOneWidget);
+      expect(find.text('Find Player'), findsNothing);
+      expect(find.text('Player Name *'), findsOneWidget);
     });
   });
 }

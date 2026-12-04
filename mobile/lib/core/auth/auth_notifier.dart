@@ -2,17 +2,23 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../main.dart';
+import '../../data/local/scoring_store_scope.dart';
 import '../services/push_notification_service.dart';
 import 'auth_repository.dart';
 import 'auth_state.dart';
 
-final authRepositoryProvider = Provider<AuthRepository>((ref) {
+final Provider<AuthRepository> authRepositoryProvider = Provider<AuthRepository>((ref) {
   final prefs = ref.watch(sharedPrefsProvider);
-  final db = ref.watch(databaseProvider);
-  return AuthRepository(prefs, db: db);
+  final stores = ref.watch(scoringStoreScopeProvider);
+  if (stores == null) return AuthRepository(prefs, db: ref.watch(databaseProvider));
+  return AuthRepository(
+    prefs,
+    accountDatabase: (uid) => stores.databaseFor(ScoringStoreScope.account(uid)),
+    usesAccountScopedStorage: true,
+  );
 });
 
-final authNotifierProvider =
+final StateNotifierProvider<AuthNotifier, AuthState> authNotifierProvider =
     StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   final repo = ref.watch(authRepositoryProvider);
   return AuthNotifier(repo, null, ref);
@@ -68,7 +74,15 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<void> _recordGuestBackupIntent(AuthUser user) async {
     final uid = user.id;
     if (!state.isGuest || uid == null || uid.isEmpty) return;
-    await _ref?.read(sharedPrefsProvider).setBool('guest_backup_requested_$uid', true);
+    final prefs = _ref?.read(sharedPrefsProvider);
+    if (prefs == null) return;
+    final stores = _ref?.read(scoringStoreScopeProvider);
+    if (stores != null) {
+      final owner = prefs.getString(stores.guestBackupOwnerKey);
+      if (owner != null && owner != uid) return;
+      if (!await prefs.setString(stores.guestBackupOwnerKey, uid)) return;
+    }
+    await prefs.setBool('guest_backup_requested_$uid', true);
   }
 
   /// Sends Phone SMS OTP using Firebase Phone Auth.
@@ -156,7 +170,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   /// Completes profile setup for newly registered users.
-  Future<bool> completeProfileSetup(String displayName) async {
+  Future<Map<String, dynamic>?> fetchGuestProfileSetup() =>
+      _repository.fetchGuestProfileSetup();
+
+  Future<bool> completeProfileSetup(
+    String displayName, {
+    Map<String, String>? playingDetails,
+  }) async {
     final user = state.user;
     if (user == null || user.id == null) {
       state = state.copyWith(errorMessage: 'User session expired.');
@@ -169,6 +189,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         userId: user.id!,
         displayName: displayName.trim(),
         phone: user.phoneNumber ?? '',
+        playingDetails: playingDetails,
       );
 
       final updatedUser = AuthUser(
@@ -194,20 +215,34 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  /// Sign out without destroying local SQLite data.
-  Future<void> signOut() async {
-    state = state.copyWith(isLoading: true);
+  /// Sign out only when local data can stay private.
+  Future<bool> signOut() async {
+    state = state.copyWith(isLoading: true, clearErrorMessage: true);
     try {
-      await _ref?.read(pushNotificationServiceProvider).deactivateCurrentDevice();
-    } catch (e) {
-      debugPrint('[TurfScore:AuthNotifier] Push deactivation warning on signOut: $e');
-    }
-    try {
-      await _repository.signOut();
-    } catch (e) {
-      debugPrint('[TurfScore:AuthNotifier] Error during signOut repository call: $e');
-    } finally {
+      await _repository.ensureCanSignOut();
+      try {
+        await _ref?.read(pushNotificationServiceProvider).deactivateCurrentDevice();
+      } catch (error) {
+        debugPrint('[TurfScore:AuthNotifier] Push deactivation failed: $error');
+      }
+      final stores = _ref?.read(scoringStoreScopeProvider);
+      final uid = state.user?.id;
+      await stores?.pauseAccountSync(uid);
+      try {
+        await _repository.signOut();
+      } catch (_) {
+        stores?.resumeAccountSync(uid);
+        rethrow;
+      }
       state = AuthState.unauthenticated();
+      return true;
+    } catch (error) {
+      debugPrint('[TurfScore:AuthNotifier] Sign-out failed: ${error.runtimeType}');
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: error is StateError ? error.message : 'Sign out failed. Try again.',
+      );
+      return false;
     }
   }
 }

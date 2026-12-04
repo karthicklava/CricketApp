@@ -134,11 +134,11 @@ void main() {
       expect(balaPayload['claimed_by_profile_id'], isNull);
       expect(balaPayload['created_by_profile_id'], equals(authProfileId));
 
-      // Player with exact phone match HAS claimed_by_profile_id
+      // Player with an exact phone match retains its historical identity
       final authPlayerItem = queue.firstWhere((i) => i.entityType == 'player' && i.entityId == 'player_auth_3');
       final authPlayerPayload = jsonDecode(authPlayerItem.payloadJson);
       expect(authPlayerPayload['phone_normalized'], equals(authPhone));
-      expect(authPlayerPayload['claimed_by_profile_id'], equals(authProfileId));
+      expect(authPlayerPayload.containsKey('claimed_by_profile_id'), isFalse);
 
       // Team ownership
       final teamItem = queue.firstWhere((i) => i.entityType == 'team' && i.entityId == 'team_a_uuid');
@@ -156,7 +156,7 @@ void main() {
       expect(matchItem.entityId, equals('match_completed_uuid'));
     });
 
-    test('SCENARIO B — EXACT PHONE MATCH: Claims player record when verified phone matches', () async {
+    test('SCENARIO B — EXACT PHONE MATCH: Backup leaves canonical claims to the server', () async {
       const phone = '+919876543210';
       const authProfile = 'profile_b';
 
@@ -176,7 +176,7 @@ void main() {
       final queueItem = syncManager.engine.queue.firstWhere((i) => i.entityType == 'player' && i.entityId == 'p_exact');
       final payload = jsonDecode(queueItem.payloadJson);
 
-      expect(payload['claimed_by_profile_id'], equals(authProfile));
+      expect(payload.containsKey('claimed_by_profile_id'), isFalse);
     });
 
     test('SCENARIO C — SAME NAME DIFFERENT PHONE: Must NOT claim or merge player', () async {

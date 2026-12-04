@@ -241,7 +241,10 @@ class SyncQueueTable extends Table {
   MatchAwardsTable,
 ])
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(_openConnection());
+  static const legacyFileName = 'cricket_local_scoring.sqlite';
+
+  AppDatabase({String fileName = legacyFileName})
+      : super(_openConnection(fileName));
   AppDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
@@ -621,6 +624,9 @@ class AppDatabase extends _$AppDatabase {
     return transaction(() async {
       final status = match.status.present ? match.status.value : 'draft';
       final matchId = match.id.present ? match.id.value : null;
+      if (matchId != null && (await deletedDraftIds([matchId])).isNotEmpty) {
+        throw StateError('This match draft has been deleted.');
+      }
       if (isActiveMatchStatus(status)) {
         final active = await (select(matchesTable)
               ..where((row) =>
@@ -641,9 +647,9 @@ class AppDatabase extends _$AppDatabase {
   }
 
   static bool isActiveMatchStatus(String status) =>
-      _activeStatusValues.contains(status);
+      activeMatchStatuses.contains(status);
 
-  static const Set<String> _activeStatusValues = {
+  static const Set<String> activeMatchStatuses = {
     'setupCompleted',
     'ready',
     'tossCompleted',
@@ -708,11 +714,29 @@ class AppDatabase extends _$AppDatabase {
   Stream<List<MatchesTableData>> watchDraftMatches() =>
       (select(matchesTable)..where((m) => m.status.equals('draft'))).watch();
 
-  Future<void> deleteDraftMatch(String matchId) async {
+  static const draftStatuses = ['draft', 'setupInProgress'];
+
+  Future<Set<String>> deletedDraftIds(List<String> matchIds) async {
+    if (matchIds.isEmpty) return {};
+    final rows = await (select(syncQueueTable)
+          ..where((row) =>
+              row.entityType.equals('match') &
+              row.operation.equals('delete') &
+              row.matchId.isIn(matchIds)))
+        .get();
+    return rows.map((row) => row.matchId).toSet();
+  }
+
+  Future<List<SyncQueueTableData>> getDraftDeletionMarkers() =>
+      (select(syncQueueTable)
+        ..where((row) => row.entityType.equals('match') &
+            row.operation.equals('delete'))).get();
+
+  Future<void> deleteDraftMatch(String matchId, {bool syncDeletion = false}) async {
     await transaction(() async {
       final match = await (select(matchesTable)..where((m) => m.id.equals(matchId))).getSingleOrNull();
       if (match == null) return;
-      if (match.status != 'draft' && match.status != 'setupInProgress') {
+      if (!draftStatuses.contains(match.status)) {
         throw StateError('Only draft matches can be deleted.');
       }
 
@@ -723,6 +747,19 @@ class AppDatabase extends _$AppDatabase {
       await (delete(syncQueueTable)..where((sq) => sq.matchId.equals(matchId))).go();
 
       await (delete(matchesTable)..where((m) => m.id.equals(matchId))).go();
+
+      final deletedAt = DateTime.now().toUtc();
+      await into(syncQueueTable).insert(SyncQueueTableCompanion.insert(
+        entityType: const Value('match'),
+        entityId: Value(matchId),
+        operation: const Value('delete'),
+        priority: const Value(5),
+        status: Value(syncDeletion ? 'pending' : 'synced'),
+        matchId: Value(matchId),
+        payloadJson: Value(jsonEncode({'deleted_at': deletedAt.toIso8601String()})),
+        createdAt: Value(deletedAt.millisecondsSinceEpoch),
+        updatedAt: Value(deletedAt.millisecondsSinceEpoch),
+      ));
     });
   }
 
@@ -951,9 +988,9 @@ class AppDatabase extends _$AppDatabase {
     String matchId,
     String stateJson,
     int? endedAt,
-    List<MatchAwardsTableCompanion> awards,
-    List<SyncQueueTableCompanion> syncItems,
-  ) async {
+    List<MatchAwardsTableCompanion> awards, {
+    bool queueScoringCompletion = false,
+  }) async {
     await transaction(() async {
       await (update(matchesTable)..where((match) => match.id.equals(matchId)))
           .write(MatchesTableCompanion(
@@ -967,9 +1004,10 @@ class AppDatabase extends _$AppDatabase {
       for (final award in awards) {
         await into(matchAwardsTable).insert(award);
       }
-      for (final item in syncItems) {
-        await into(syncQueueTable)
-            .insert(item, mode: InsertMode.insertOrReplace);
+      if (queueScoringCompletion) {
+        await _queueNormalMatchCompletion(
+          matchId, endedAt, jsonDecode(stateJson) as Map<String, dynamic>,
+        );
       }
     });
   }
@@ -985,6 +1023,59 @@ class AppDatabase extends _$AppDatabase {
       (select(teamMembersTable)..where((t) => t.teamId.equals(teamId))).get();
   Future<List<DeliveriesTableData>> getDeliveriesForMatch(String matchId) =>
       (select(deliveriesTable)..where((d) => d.matchId.equals(matchId))).get();
+
+  Future<void> repairLegacyGuestMatchBackupPayloads() async {
+    await customUpdate(
+      r"""
+      UPDATE sync_queue_table
+      SET payload_json = json_remove(
+            CASE WHEN json_extract(payload_json, '$.match_date') IS NOT NULL
+              THEN json_set(payload_json, '$.created_at',
+                coalesce(json_extract(payload_json, '$.created_at'),
+                         json_extract(payload_json, '$.match_date')))
+              ELSE payload_json END,
+            '$.match_date', '$.batting_first_team_id'),
+          status = 'pending', attempts = 0, next_retry_at = NULL,
+          error_message = NULL
+      WHERE entity_type = 'match' AND operation = 'create' AND status <> 'synced'
+        AND json_valid(payload_json)
+        AND json_extract(payload_json, '$._guest_backup') = 1
+        AND (json_type(payload_json, '$.match_date') IS NOT NULL
+          OR json_type(payload_json, '$.batting_first_team_id') IS NOT NULL)
+      """,
+      updates: {syncQueueTable},
+    );
+  }
+
+  Future<List<int>> stageGuestBackupOperations(
+    List<SyncQueueTableCompanion> operations,
+  ) => transaction(() async {
+    final ids = <int>[];
+    for (final operation in operations) {
+      final existing = await (select(syncQueueTable)
+            ..where((row) =>
+                row.entityType.equals(operation.entityType.value) &
+                row.entityId.equals(operation.entityId.value) &
+                row.operation.equals(operation.operation.value))
+            ..orderBy([(row) => OrderingTerm.desc(row.id)])
+            ..limit(1))
+          .getSingleOrNull();
+      ids.add(existing?.id ?? await into(syncQueueTable).insert(operation));
+    }
+    return ids;
+  });
+
+  Future<bool> areSyncOperationsComplete(List<int> ids) async {
+    for (var start = 0; start < ids.length; start += 500) {
+      final count = await (select(syncQueueTable)
+            ..where((row) =>
+                row.id.isIn(ids.skip(start).take(500)) &
+                row.status.equals('synced')))
+          .get();
+      if (count.length != ids.skip(start).take(500).toSet().length) return false;
+    }
+    return true;
+  }
 
   Future<List<SyncQueueTableData>> getSyncQueueItemsForRecovery() {
     return (select(syncQueueTable)
@@ -1022,6 +1113,86 @@ class AppDatabase extends _$AppDatabase {
       'delivery_ids': events.map((event) => event['eventId']).toList(),
     };
   }
+
+  Future<int> _queueNormalMatchCompletion(
+    String matchId,
+    int? endedAt,
+    Map<String, dynamic> snapshot,
+  ) async {
+    final result = snapshot['result'];
+    if (endedAt == null ||
+        snapshot['matchId'] != matchId ||
+        snapshot['endedAt'] != endedAt ||
+        snapshot['status'] != 'completed' ||
+        snapshot['endedManually'] == true ||
+        result is! Map ||
+        result['resultString'] is! String ||
+        snapshot['events'] is! List) {
+      return 0;
+    }
+
+    final eventId = 'normal_end_${matchId}_$endedAt';
+    final existing = await (select(syncQueueTable)
+          ..where((row) => row.eventId.equals(eventId))
+          ..limit(1))
+        .getSingleOrNull();
+    if (existing != null) return 0;
+
+    final payload = manualMatchEndPayload(snapshot);
+    final winner = result['winnerTeamId'];
+    final teamA = (snapshot['teamA'] as Map?)?['id'];
+    final teamB = (snapshot['teamB'] as Map?)?['id'];
+    payload.addAll({
+      'ended_manually': false,
+      'loser_team_id': winner == teamA ? teamB : winner == teamB ? teamA : null,
+      'result_type': result['isTie'] == true
+          ? 'tie'
+          : (result['winByWickets'] as int? ?? 0) > 0
+              ? 'winByWickets'
+              : 'winByRuns',
+      'result_text': result['resultString'],
+    });
+    await into(syncQueueTable).insert(SyncQueueTableCompanion.insert(
+      entityType: const Value('match_end'),
+      entityId: Value(eventId),
+      eventId: Value(eventId),
+      matchId: Value(matchId),
+      priority: const Value(9),
+      dependencyEntityType: const Value('match'),
+      dependencyEntityId: Value(matchId),
+      payloadJson: Value(jsonEncode(payload)),
+      createdAt: Value(endedAt),
+      updatedAt: Value(endedAt),
+    ));
+    return 1;
+  }
+
+  /// Recover completed scorer-owned matches that were saved by older builds.
+  Future<int> recoverNormalMatchCompletions(Set<String> ownedActiveMatchIds) =>
+      transaction(() async {
+        if (ownedActiveMatchIds.isEmpty) return 0;
+        final matches = await (select(matchesTable)
+              ..where((row) =>
+                  row.id.isIn(ownedActiveMatchIds) &
+                  row.status.equals('completed') &
+                  row.endedManually.equals(false)))
+            .get();
+        var recovered = 0;
+        for (final match in matches) {
+          try {
+            final snapshot = jsonDecode(match.stateJson ?? '');
+            if (snapshot is! Map<String, dynamic>) continue;
+            recovered += await _queueNormalMatchCompletion(
+              match.id, match.endedAt, snapshot,
+            );
+          } on FormatException {
+            continue;
+          } on TypeError {
+            continue;
+          }
+        }
+        return recovered;
+      });
 
   /// Upgrades the rejected audit entry only when the saved snapshot agrees.
   Future<int> recoverLegacyManualMatchEnds() => transaction(() async {
@@ -1157,6 +1328,16 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// The current database is shared by all sessions. Until it is scoped to
+  /// an account, signing out with rows would expose them to the next session.
+  Future<bool> hasLocalScoringData() async {
+    for (final table in allTables) {
+      final row = await (select(table)..limit(1)).getSingleOrNull();
+      if (row != null) return true;
+    }
+    return false;
+  }
+
   /// Clears all local SQLite data on sign out to ensure mode and identity isolation.
   Future<void> clearAllData() async {
     await transaction(() async {
@@ -1172,10 +1353,10 @@ class AppDatabase extends _$AppDatabase {
   }
 }
 
-LazyDatabase _openConnection() {
+LazyDatabase _openConnection(String fileName) {
   return LazyDatabase(() async {
     final dbFolder = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dbFolder.path, 'cricket_local_scoring.sqlite'));
+    final file = File(p.join(dbFolder.path, fileName));
     return NativeDatabase.createInBackground(file);
   });
 }

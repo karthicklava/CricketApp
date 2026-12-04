@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
 import 'package:cricket_scorer/main.dart';
 import 'package:cricket_scorer/core/auth/auth_repository.dart';
+import 'package:cricket_scorer/core/auth/auth_notifier.dart';
 import 'package:cricket_scorer/core/auth/auth_service.dart';
 import 'package:cricket_scorer/core/auth/auth_state.dart';
 import 'package:cricket_scorer/data/local/database.dart';
@@ -258,7 +259,7 @@ void main() {
           legalBallNumber: const drift.Value(1),
           eventSequence: const drift.Value(1),
           scorerDeviceId: const drift.Value('dev_1'),
-          strikerId: drift.Value(playerId),
+          strikerId: const drift.Value('historical-alias'),
           nonStrikerId: const drift.Value('other_batter'),
           bowlerId: const drift.Value('opp_bowler'),
           runsBatter: const drift.Value(50),
@@ -268,13 +269,18 @@ void main() {
         ),
       );
 
-      // 3. Render MyStatisticsScreen with no initial stats
+      await prefs.setStringList(historicalPlayerIdsPreferenceKey('fb_user_9876'),
+          [playerId, 'historical-alias']);
+
+      // 3. Render MyStatisticsScreen with the server-confirmed alias.
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             sharedPrefsProvider.overrideWithValue(prefs),
             databaseProvider.overrideWithValue(db),
             teamRepositoryProvider.overrideWithValue(teamRepo),
+            authNotifierProvider.overrideWith((ref) => AuthNotifier(
+                authRepo, AuthState.authenticated(mockAuth.currentUser!))),
           ],
           child: const MaterialApp(
             home: MyStatisticsScreen(),

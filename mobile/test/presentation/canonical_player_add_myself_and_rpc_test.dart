@@ -216,7 +216,7 @@ void main() {
       expect(allPlayers.length, equals(1));
     });
 
-    test('TEST 10 & 11: Guest player creation and logout isolation', () async {
+    test('Logout keeps the active account’s team and canonical player intact', () async {
       // 1. Signed-in user creates data
       await authRepo.verifyPhoneOtp(
         verificationId: 'v1',
@@ -228,29 +228,9 @@ void main() {
       expect((await db.getTeamPlayers('team_a_100')).length, equals(1));
       expect((await db.getAllTeams()).length, equals(2));
 
-      // 2. Logout clears local dataset for Guest isolation
-      await authRepo.signOut();
-
-      expect((await db.getAllTeams()).length, equals(0));
-      expect((await db.getAllPlayers()).length, equals(0));
-
-      // 3. Guest user can independently create guest teams and guest players
-      final guestTeamId = await teamRepo.createTeam(
-        name: 'Guest Warriors',
-        shortName: 'GW',
-      );
-      final guestPlayerId = await teamRepo.addPlayerToTeam(
-        teamId: guestTeamId,
-        name: 'Guest Player 1',
-        role: 'batter',
-        battingStyle: 'rightHand',
-        bowlingStyle: 'none',
-      );
-
-      final guestTeamPlayers = await db.getTeamPlayers(guestTeamId);
-      expect(guestTeamPlayers.length, equals(1));
-      expect(guestTeamPlayers.first.id, equals(guestPlayerId));
-      expect(guestTeamPlayers.first.name, equals('Guest Player 1'));
+      await expectLater(authRepo.signOut(), throwsStateError);
+      expect(await db.getAllTeams(), hasLength(2));
+      expect(await db.getTeamPlayers('team_a_100'), hasLength(1));
     });
 
     testWidgets('TEST UI: AddPlayersScreen renders Add Myself, Add from TurfScore and Add Guest Player', (tester) async {

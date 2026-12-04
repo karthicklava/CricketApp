@@ -4,15 +4,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import '../local/database.dart';
 import '../repositories/team_repository.dart';
-import '../../core/utils/phone_number_util.dart';
+import '../../core/auth/auth_notifier.dart';
+import '../../core/config/env_config.dart';
 import '../../main.dart';
+
+String historicalPlayerIdsPreferenceKey(String uid) =>
+    'historical_player_ids_${Uri.parse(EnvConfig.supabaseUrl).authority}_$uid';
 
 final playerCareerStatsProvider = FutureProvider.autoDispose<PlayerCareerStats>((ref) async {
   final db = ref.watch(databaseProvider);
   final teamRepo = ref.watch(teamRepositoryProvider);
+  final auth = ref.watch(authNotifierProvider);
+  final uid = auth.isAuthenticated ? auth.user?.id : null;
+  final historicalIds = uid == null
+      ? null
+      : ref.watch(sharedPrefsProvider)
+          .getStringList(historicalPlayerIdsPreferenceKey(uid));
   return PlayerStatsCalculator.loadCareerStatsForUser(
     db: db,
     teamRepo: teamRepo,
+    historicalPlayerIds: historicalIds,
   );
 });
 
@@ -188,6 +199,7 @@ class PlayerStatsCalculator {
     required AppDatabase db,
     required TeamRepository teamRepo,
     String? explicitPlayerId,
+    Iterable<String>? historicalPlayerIds,
   }) async {
     // 1. Resolve claimed / canonical player IDs
     final List<String> claimedPlayerIds = [];
@@ -196,26 +208,14 @@ class PlayerStatsCalculator {
       claimedPlayerIds.add(explicitPlayerId);
     }
 
-    final canonicalPlayer = await teamRepo.getCurrentUserCanonicalPlayer();
-    if (canonicalPlayer != null && !claimedPlayerIds.contains(canonicalPlayer.id)) {
-      claimedPlayerIds.add(canonicalPlayer.id);
-    }
-
-    final allPlayers = await db.getAllPlayers();
-    if (canonicalPlayer != null) {
-      for (final p in allPlayers) {
-        if (canonicalPlayer.phone != null &&
-            p.phone != null &&
-            PhoneNumberUtil.areEqual(p.phone, canonicalPlayer.phone)) {
-          if (!claimedPlayerIds.contains(p.id)) {
-            claimedPlayerIds.add(p.id);
-          }
-        } else if (canonicalPlayer.name.trim().isNotEmpty &&
-            p.name.trim().toLowerCase() == canonicalPlayer.name.trim().toLowerCase()) {
-          if (!claimedPlayerIds.contains(p.id)) {
-            claimedPlayerIds.add(p.id);
-          }
-        }
+    if (historicalPlayerIds == null) {
+      final canonicalPlayer = await teamRepo.getCurrentUserCanonicalPlayer();
+      if (canonicalPlayer != null && !claimedPlayerIds.contains(canonicalPlayer.id)) {
+        claimedPlayerIds.add(canonicalPlayer.id);
+      }
+    } else {
+      for (final id in historicalPlayerIds) {
+        if (id.isNotEmpty && !claimedPlayerIds.contains(id)) claimedPlayerIds.add(id);
       }
     }
 
@@ -242,8 +242,7 @@ class PlayerStatsCalculator {
       final deliveries = await db.getDeliveriesForMatch(m.id);
       if (deliveries.isNotEmpty) {
         for (final d in deliveries) {
-          if (!processedDeliveryEventIds.contains(d.eventId)) {
-            processedDeliveryEventIds.add(d.eventId);
+          if (!d.isReversed && processedDeliveryEventIds.add(d.eventId)) {
             final isWicket = d.wicketType != null &&
                 d.wicketType != 'none' &&
                 d.wicketType!.isNotEmpty;
@@ -278,9 +277,8 @@ class PlayerStatsCalculator {
           final state = MatchState.fromJson(stateMap);
           final List<DeliveryEvent> matchDeliveries = state.events;
           for (final d in matchDeliveries) {
-            if (!processedDeliveryEventIds.contains(d.eventId)) {
-              processedDeliveryEventIds.add(d.eventId);
-              allRawDeliveries.add(
+            if (!d.isReversed && processedDeliveryEventIds.add(d.eventId)) {
+                allRawDeliveries.add(
                 RawDeliveryInput(
                   eventId: d.eventId,
                   matchId: d.matchId,

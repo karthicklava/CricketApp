@@ -1,4 +1,5 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,10 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'core/theme.dart';
 import 'core/config/feature_flags.dart';
+import 'core/config/env_config.dart';
 import 'core/navigation/match_destination.dart';
 import 'core/services/launcher_icon_service.dart';
 import 'data/cloud/repositories/cloud_identity_repository.dart';
 import 'data/local/database.dart';
+import 'data/local/scoring_store_scope.dart';
+import 'core/auth/auth_repository.dart';
+import 'core/utils/phone_number_util.dart';
 import 'data/repositories/team_repository.dart';
 import 'data/repositories/match_repository.dart';
 import 'data/repositories/completed_scorecard_repository.dart';
@@ -59,7 +64,22 @@ import 'data/sync/guest_backup_service.dart';
 import 'data/sync/cloud_restore_service.dart';
 
 // Global Providers
-final databaseProvider = Provider((ref) => AppDatabase());
+final scoringStoreScopeProvider = Provider<ScoringStoreScope?>((ref) => null);
+
+final Provider<AppDatabase> databaseProvider = Provider<AppDatabase>((ref) {
+  final stores = ref.watch(scoringStoreScopeProvider);
+  if (stores == null) {
+    final db = AppDatabase();
+    ref.onDispose(db.close);
+    return db;
+  }
+  final scope = ref.watch(authNotifierProvider.select((state) {
+    final uid = state.user?.id;
+    if (state.isAuthenticated && uid != null) return ScoringStoreScope.account(uid);
+    return state.isGuest ? ScoringStoreScope.guest : 'inactive';
+  }));
+  return stores.databaseFor(scope);
+});
 final sharedPrefsProvider =
     Provider<SharedPreferences>((ref) => throw UnimplementedError());
 
@@ -88,10 +108,32 @@ void main() async {
     debugPrint('[TurfScore:Main] Push notification initialization warning: $e');
   }
 
+  User? firebaseUser;
+  try {
+    firebaseUser = FirebaseAuth.instance.currentUser;
+  } catch (_) {
+    // The cached database ownership remains authoritative offline.
+  }
+  final hadAuthenticatedSession =
+      prefs.getString(AuthRepository.keyUserMode) == 'authenticated';
+  final samePhone = hadAuthenticatedSession &&
+      PhoneNumberUtil.areEqual(
+        firebaseUser?.phoneNumber,
+        prefs.getString(AuthRepository.keyUserPhone),
+      );
+  final stores = await ScoringStoreScope.initialize(
+    prefs,
+    cachedOwner: prefs.getString(AuthRepository.keyUserDisplayNameOwner),
+    hadAuthenticatedSession: hadAuthenticatedSession,
+    verifiedLegacyOwner: samePhone ? firebaseUser?.uid : null,
+    namespace: Uri.parse(EnvConfig.supabaseUrl).authority,
+  );
+
   runApp(
     ProviderScope(
       overrides: [
         sharedPrefsProvider.overrideWithValue(prefs),
+        scoringStoreScopeProvider.overrideWithValue(stores),
       ],
       child: const CricketApp(),
     ),
@@ -571,6 +613,25 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
           debugPrint('[TurfScore:Main] Queue processing unavailable: $error');
         }
         if (!isCurrentAccount()) return;
+        try {
+          final reconciled = await SupabaseService.client
+              ?.rpc('reconcile_my_historical_players_rpc');
+          if (!isCurrentAccount()) return;
+          if (reconciled is Map && reconciled['historical_player_ids'] is List) {
+            final historicalIds =
+                List<String>.from(reconciled['historical_player_ids'] as List);
+            final canonicalId = reconciled['canonical_player_id'] as String?;
+            await prefs.setStringList(historicalPlayerIdsPreferenceKey(uid),
+                [if (canonicalId != null) canonicalId, ...historicalIds]);
+            debugPrint('[TurfScore:Main] Historical player links accepted='
+                '${historicalIds.length} unresolved=${reconciled['unresolved_count'] ?? 0}');
+            if (isCurrentAccount()) ref.invalidate(playerCareerStatsProvider);
+          }
+        } catch (error) {
+          // Keep the last server-confirmed identities for offline scoring.
+          debugPrint('[TurfScore:Main] Historical player refresh unavailable: ${error.runtimeType}');
+        }
+        if (!isCurrentAccount()) return;
         final result = await ref.read(cloudRestoreServiceProvider).restoreUserData(
               profileId,
               isCurrentAccount: isCurrentAccount,
@@ -801,18 +862,6 @@ class HomeScreen extends ConsumerWidget {
                   label: 'Create Your First Team',
                   icon: Icons.add_circle_outline_rounded,
                   onPressed: () => context.push('/teams/create'),
-                ),
-                const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  onPressed: () => context.push('/demo-scoring'),
-                  icon: const Icon(Icons.play_circle_outline_rounded),
-                  label: const Text('Explore Demo Scoring'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
                 ),
               ],
             ),

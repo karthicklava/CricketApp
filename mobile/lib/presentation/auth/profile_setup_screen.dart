@@ -21,6 +21,50 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   String _selectedBattingHand = 'rightHanded'; // 'rightHanded', 'leftHanded'
   String _selectedBowlingType = 'pace'; // 'pace', 'spin'
 
+  bool _loadingGuestProfile = true;
+  bool _guestLookupFailed = false;
+  bool _nameLocked = false;
+  String? _guestBowlingStyle;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadGuestProfile();
+  }
+
+  Future<void> _loadGuestProfile() async {
+    final accountId = ref.read(authNotifierProvider).user?.id;
+    try {
+      final guest =
+          await ref.read(authNotifierProvider.notifier).fetchGuestProfileSetup();
+      if (!mounted || ref.read(authNotifierProvider).user?.id != accountId) return;
+      setState(() {
+        _loadingGuestProfile = false;
+        _guestLookupFailed = false;
+        if (guest == null) return;
+        _nameController.text = guest['name'] as String;
+        _nameLocked = true;
+        _selectedRole = switch (guest['role']) {
+          'batter' => 'batter',
+          'bowler' => 'bowler',
+          'wicketKeeper' || 'wicketKeeperBatter' => 'wicketKeeper',
+          _ => 'allRounder',
+        };
+        _selectedBattingHand =
+            guest['batting_style'] == 'leftHand' ? 'leftHanded' : 'rightHanded';
+        _guestBowlingStyle = guest['bowling_style'] as String?;
+        _selectedBowlingType =
+            _guestBowlingStyle?.endsWith('Spin') == true ? 'spin' : 'pace';
+      });
+    } catch (_) {
+      if (!mounted || ref.read(authNotifierProvider).user?.id != accountId) return;
+      setState(() {
+        _loadingGuestProfile = false;
+        _guestLookupFailed = true;
+      });
+    }
+  }
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -33,7 +77,13 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     final name = _nameController.text.trim();
     final success = await ref
         .read(authNotifierProvider.notifier)
-        .completeProfileSetup(name);
+        .completeProfileSetup(name, playingDetails: {
+          'p_role': _selectedRole,
+          'p_batting_style':
+              _selectedBattingHand == 'leftHanded' ? 'leftHand' : 'rightHand',
+          'p_bowling_style':
+              '${_guestBowlingStyle?.startsWith('left') == true ? 'left' : 'right'}Arm${_selectedBowlingType == 'spin' ? 'Spin' : 'Fast'}',
+        });
 
     if (mounted && success) {
       // Sync display name to ProfileNotifier as well
@@ -54,6 +104,43 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     final authState = ref.watch(authNotifierProvider);
 
+    final accountAction = TextButton(
+      onPressed: authState.isLoading
+          ? null
+          : () async {
+              final signedOut = await ref.read(authNotifierProvider.notifier).signOut();
+              if (!context.mounted) return;
+              if (signedOut) {
+                context.go('/welcome');
+              } else {
+                final message = ref.read(authNotifierProvider).errorMessage;
+                if (message != null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(message)),
+                  );
+                }
+              }
+            },
+      child: const Text('Switch account'),
+    );
+
+    if (_loadingGuestProfile || _guestLookupFailed) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Create Profile'), actions: [accountAction]),
+        body: Center(
+          child: _loadingGuestProfile
+              ? const CircularProgressIndicator()
+              : TextButton(
+                  onPressed: () {
+                    setState(() => _loadingGuestProfile = true);
+                    _loadGuestProfile();
+                  },
+                  child: const Text('Retry loading profile details'),
+                ),
+        ),
+      );
+    }
+
     final showBattingHand = _selectedRole == 'batter' ||
         _selectedRole == 'allRounder' ||
         _selectedRole == 'wicketKeeper';
@@ -62,6 +149,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Create Profile'),
+        actions: [accountAction],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -88,7 +176,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Tell us a little about your game. You can edit these details anytime from your profile.',
+                  'Tell us a little about your game. You can edit your playing preferences from your profile.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
                 ),
@@ -122,11 +210,13 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                 // Display Name Text Field
                 TextFormField(
                   controller: _nameController,
-                  autofocus: true,
+                  autofocus: !_nameLocked,
+                  readOnly: _nameLocked,
                   textCapitalization: TextCapitalization.words,
                   decoration: InputDecoration(
                     labelText: 'Your name *',
                     hintText: 'e.g. Virat Kohli',
+                    helperText: _nameLocked ? 'From your previous matches' : null,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -136,7 +226,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                     if (val == null || val.trim().isEmpty) {
                       return 'Please enter your name';
                     }
-                    if (val.trim().length < 2) {
+                    if (!_nameLocked && val.trim().length < 2) {
                       return 'Name must be at least 2 characters';
                     }
                     return null;
