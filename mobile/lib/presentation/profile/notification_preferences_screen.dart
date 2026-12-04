@@ -18,26 +18,34 @@ class NotificationPreferencesScreen extends ConsumerStatefulWidget {
 class _NotificationPreferencesScreenState
     extends ConsumerState<NotificationPreferencesScreen> {
   bool _loading = true;
-  late NotificationPreferences _preferences;
+  int _loadGeneration = 0;
+  NotificationPreferences _preferences = const NotificationPreferences(profileId: '');
 
   @override
   void initState() {
     super.initState();
-    _preferences = const NotificationPreferences(profileId: '');
-    _loadPreferences();
+    ref.listenManual(authNotifierProvider, (previous, next) {
+      if (previous?.mode == next.mode && previous?.user?.id == next.user?.id) {
+        return;
+      }
+      final generation = ++_loadGeneration;
+      if (next.isAuthenticated) {
+        setState(() {
+          _preferences = const NotificationPreferences(profileId: '');
+          _loading = true;
+        });
+        _loadPreferences(generation);
+      }
+    }, fireImmediately: true);
   }
 
-  Future<void> _loadPreferences() async {
-    final repo = ref.read(notificationRepositoryProvider);
-    final prefs = await repo.getPreferences();
-    if (mounted) {
-      setState(() {
-        if (prefs != null) {
-          _preferences = prefs;
-        }
-        _loading = false;
-      });
-    }
+  Future<void> _loadPreferences(int generation) async {
+    final prefs = await ref.read(notificationRepositoryProvider).getPreferences();
+    if (!mounted || generation != _loadGeneration) return;
+    setState(() {
+      if (prefs != null) _preferences = prefs;
+      _loading = false;
+    });
   }
 
   Future<void> _updatePreference({

@@ -8,11 +8,26 @@ import '../../data/cloud/models/cloud_notification.dart';
 import '../common/widgets/sports_ui.dart';
 import 'notification_notifier.dart';
 
-class NotificationsScreen extends ConsumerWidget {
+class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ref.read(authNotifierProvider).isAuthenticated) {
+        ref.read(notificationNotifierProvider.notifier).refresh();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final authState = ref.watch(authNotifierProvider);
     final isAuthenticated = authState.isAuthenticated;
     final notifState = ref.watch(notificationNotifierProvider);
@@ -81,10 +96,19 @@ class NotificationsScreen extends ConsumerWidget {
                     child: notifState.isLoading
                         ? const Center(child: CircularProgressIndicator())
                         : notifState.filteredNotifications.isEmpty
-                            ? _EmptyNotificationsView(
-                                filter: notifState.activeFilter,
+                            ? CustomScrollView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                slivers: [
+                                  SliverFillRemaining(
+                                    hasScrollBody: false,
+                                    child: _EmptyNotificationsView(
+                                      filter: notifState.activeFilter,
+                                    ),
+                                  ),
+                                ],
                               )
                             : ListView.separated(
+                                physics: const AlwaysScrollableScrollPhysics(),
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 16, vertical: 12),
                                 itemCount:
@@ -96,13 +120,9 @@ class NotificationsScreen extends ConsumerWidget {
                                       notifState.filteredNotifications[index];
                                   return _NotificationCard(
                                     notification: item,
-                                    onTap: () async {
-                                      await notifier.markAsRead(item.id);
-                                      if (context.mounted &&
-                                          item.deepLinkRoute != null) {
-                                        context.push(item.deepLinkRoute!);
-                                      }
-                                    },
+                                    onTap: item.isRead
+                                        ? null
+                                        : () => notifier.markAsRead(item.id),
                                   );
                                 },
                               ),
@@ -116,7 +136,7 @@ class NotificationsScreen extends ConsumerWidget {
 
 class _NotificationCard extends StatelessWidget {
   final CloudNotification notification;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   const _NotificationCard({
     required this.notification,
@@ -209,13 +229,13 @@ class _NotificationCard extends StatelessWidget {
                       height: 1.3,
                     ),
                   ),
-                  if (notification.deepLinkRoute != null) ...[
+                  if (isUnread) ...[
                     const SizedBox(height: 8),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'Tap to view details',
+                          'Mark as read',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -224,7 +244,7 @@ class _NotificationCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                         Icon(
-                          Icons.arrow_forward_rounded,
+                          Icons.done_rounded,
                           size: 12,
                           color: notification.iconColor,
                         ),

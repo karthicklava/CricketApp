@@ -99,7 +99,8 @@ void main() {
     expect(loaded.bestBatter, isNotNull);
     expect(loaded.bestBowler, isNotNull);
     expect(loaded.matchState.awards, hasLength(2));
-    expect(await database.getPendingSyncItems(), hasLength(2));
+    final queued = await database.getPendingSyncItems();
+    expect(queued.single.entityType, 'match_end');
   });
 
   test('recalculation replaces awards without duplicate rows', () async {

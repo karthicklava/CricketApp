@@ -15,6 +15,7 @@ import '../../core/validation/match_setup_validation.dart';
 import '../../core/navigation/match_destination.dart';
 import '../../core/utils/player_sorting.dart';
 import '../common/widgets/draft_delete_dialog.dart';
+import '../common/widgets/sports_ui.dart';
 import 'widgets/digital_coin_toss_widget.dart';
 import '../../core/services/analytics_service.dart';
 
@@ -186,14 +187,16 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         _coinResult = data['coinResult'] as String? ?? draft?.coinResult;
         _tossWinnerId = data['tossWinnerTeamId'] as String? ?? draft?.tossWinnerTeamId;
         _tossDecision = data['tossDecision'] as String? ?? draft?.tossDecision ?? 'BAT';
-        _eligibleABowlers.addAll(
-          (data['eligibleABowlers'] as List<dynamic>? ?? const [])
-              .cast<String>(),
-        );
-        _eligibleBBowlers.addAll(
-          (data['eligibleBBowlers'] as List<dynamic>? ?? const [])
-              .cast<String>(),
-        );
+        _strikerId = data['openingStrikerId'] as String?;
+        _nonStrikerId = data['openingNonStrikerId'] as String?;
+        _bowlerId = data['openingBowlerId'] as String?;
+        final usesSquadBowlingDefaults = data['usesSquadBowlingDefaults'] == true;
+        _eligibleABowlers.addAll(usesSquadBowlingDefaults
+            ? (data['eligibleABowlers'] as List<dynamic>? ?? const []).cast<String>()
+            : _selectedASquad);
+        _eligibleBBowlers.addAll(usesSquadBowlingDefaults
+            ? (data['eligibleBBowlers'] as List<dynamic>? ?? const []).cast<String>()
+            : _selectedBSquad);
         _bowlerLimitMode = BowlerLimitMode.values.firstWhere(
           (value) => value.name == data['bowlerLimitMode'],
           orElse: () => BowlerLimitMode.localAutomatic,
@@ -220,6 +223,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
           ));
         }
         await _loadSquads();
+        if (!mounted) return;
+        _sanitizeOpenerSelections();
       }
     }
     if (widget.preselectTeamId != null &&
@@ -265,22 +270,18 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     if (!mounted) return;
     setState(() {
       final playerIds = players.map((player) => player.id).toSet();
-      final profiledBowlers = players
-          .where((player) =>
-              player.bowlingStyle != BowlingStyle.none.name &&
-              player.bowlingStyle != BowlingStyle.notSet.name)
-          .map((player) => player.id);
+      final selected = isTeamA ? _selectedASquad : _selectedBSquad;
+      final eligible = isTeamA ? _eligibleABowlers : _eligibleBBowlers;
+      final restored = isTeamA ? _restoredTeamASquad : _restoredTeamBSquad;
+      if (!restored) {
+        eligible.addAll(playerIds.difference(selected));
+        selected.addAll(playerIds);
+      }
+      selected.retainAll(playerIds);
+      eligible.retainAll(selected);
       final defaults = players.where((player) => player.isCaptain).toList();
       if (isTeamA) {
         _teamAPlayers = players;
-        _selectedASquad.removeWhere((id) => !playerIds.contains(id));
-        if (!_restoredTeamASquad) {
-          _selectedASquad.addAll(playerIds);
-        }
-        _eligibleABowlers.removeWhere((id) => !playerIds.contains(id));
-        if (_eligibleABowlers.isEmpty) {
-          _eligibleABowlers.addAll(profiledBowlers);
-        }
         if (!playerIds.contains(_teamACaptainId)) {
           _teamACaptainId = playerIds.contains(team.defaultCaptainId)
               ? team.defaultCaptainId
@@ -293,14 +294,6 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         _loadingTeamAPlayers = false;
       } else {
         _teamBPlayers = players;
-        _selectedBSquad.removeWhere((id) => !playerIds.contains(id));
-        if (!_restoredTeamBSquad) {
-          _selectedBSquad.addAll(playerIds);
-        }
-        _eligibleBBowlers.removeWhere((id) => !playerIds.contains(id));
-        if (_eligibleBBowlers.isEmpty) {
-          _eligibleBBowlers.addAll(profiledBowlers);
-        }
         if (!playerIds.contains(_teamBCaptainId)) {
           _teamBCaptainId = playerIds.contains(team.defaultCaptainId)
               ? team.defaultCaptainId
@@ -318,6 +311,17 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
   Future<void> _selectTeam(TeamsTableData? team,
       {required bool isTeamA}) async {
     setState(() {
+      final previousTeam = isTeamA ? _teamA : _teamB;
+      if (previousTeam?.id != team?.id) {
+        _tossCallingTeamId = null;
+        _tossCall = null;
+        _coinResult = null;
+        _tossWinnerId = null;
+        _tossDecision = 'BAT';
+        _strikerId = null;
+        _nonStrikerId = null;
+        _bowlerId = null;
+      }
       if (isTeamA) {
         _teamA = team;
         _teamAPlayers = [];
@@ -393,6 +397,10 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
             'coinResult': _coinResult,
             'tossWinnerTeamId': _tossWinnerId,
             'tossDecision': _tossDecision,
+            'openingStrikerId': _strikerId,
+            'openingNonStrikerId': _nonStrikerId,
+            'openingBowlerId': _bowlerId,
+            'usesSquadBowlingDefaults': true,
             'eligibleABowlers': _eligibleABowlers.toList(),
             'eligibleBBowlers': _eligibleBBowlers.toList(),
             'bowlerLimitMode': _bowlerLimitMode.name,
@@ -436,11 +444,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     if (addedPlayers.isNotEmpty) {
       setState(() {
         selected.addAll(addedPlayers.map((player) => player.id));
-        eligible.addAll(addedPlayers
-            .where((player) =>
-                player.bowlingStyle != BowlingStyle.none.name &&
-                player.bowlingStyle != BowlingStyle.notSet.name)
-            .map((player) => player.id));
+        eligible.addAll(addedPlayers.map((player) => player.id));
       });
     }
   }
@@ -453,10 +457,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     if (!selected.contains(player.id)) {
       setState(() {
         selected.add(player.id);
-        if (player.bowlingStyle != BowlingStyle.none.name &&
-            player.bowlingStyle != BowlingStyle.notSet.name) {
-          (isTeamA ? _eligibleABowlers : _eligibleBBowlers).add(player.id);
-        }
+        (isTeamA ? _eligibleABowlers : _eligibleBBowlers).add(player.id);
       });
       return;
     }
@@ -497,12 +498,9 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     final selected = isTeamA ? _selectedASquad : _selectedBSquad;
     final eligible = isTeamA ? _eligibleABowlers : _eligibleBBowlers;
     setState(() {
-      selected.addAll(players.map((player) => player.id));
-      eligible.addAll(players
-          .where((player) =>
-              player.bowlingStyle != BowlingStyle.none.name &&
-              player.bowlingStyle != BowlingStyle.notSet.name)
-          .map((player) => player.id));
+      final newIds = players.map((player) => player.id).toSet().difference(selected);
+      selected.addAll(newIds);
+      eligible.addAll(newIds);
     });
   }
 
@@ -555,10 +553,32 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         minimumPlayersRequired: _minimumPlayersRequired,
       );
 
+  String? get _sharedSquadPlayerIssue {
+    final sharedIds = _selectedASquad.intersection(_selectedBSquad);
+    if (sharedIds.isEmpty) return null;
+
+    final names = _teamAPlayers
+        .where((player) => sharedIds.contains(player.id))
+        .map((player) => player.name)
+        .join(', ');
+    return 'Selected for both teams: $names. '
+        'Keep each player in only one match squad.';
+  }
+
   void _startMatch() async {
     final active = await ref.read(matchRepositoryProvider).getActiveMatch();
     if (active != null) {
       if (mounted) await _showActiveMatchDialog(active);
+      return;
+    }
+    if (!mounted) return;
+    final sharedPlayerIssue = _sharedSquadPlayerIssue;
+    if (sharedPlayerIssue != null) {
+      _showSetupIssue(sharedPlayerIssue);
+      return;
+    }
+    if (!_tossIsReady) {
+      _showSetupIssue('Complete the toss before starting the match.');
       return;
     }
     if (_strikerId == null || _nonStrikerId == null || _bowlerId == null) {
@@ -790,11 +810,13 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
           children: [
             _buildCompactProgress(),
             Expanded(
-              child: SingleChildScrollView(
-                key: ValueKey('match-setup-step-$_currentStep'),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                child: _currentStepContent,
-              ),
+              child: _currentStep == 3
+                  ? _buildTossStep().content
+                  : SingleChildScrollView(
+                      key: ValueKey('match-setup-step-$_currentStep'),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                      child: _currentStepContent,
+                    ),
             ),
             _buildStickySetupActions(),
           ],
@@ -843,10 +865,11 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
       );
 
   bool get _tossIsReady =>
-      _tossCallingTeamId != null &&
-      _tossCall != null &&
-      _coinResult != null &&
-      _tossWinnerId != null;
+      _tossWinnerId != null &&
+      (_tossWinnerId == _teamA?.id || _tossWinnerId == _teamB?.id) &&
+      (_tossDecision == 'BAT' || _tossDecision == 'BOWL') &&
+      ((_tossCallingTeamId == null && _tossCall == null && _coinResult == null) ||
+          (_tossCallingTeamId != null && _tossCall != null && _coinResult != null));
 
   Widget _buildStickySetupActions() {
     final blocked = (_currentStep == 0 &&
@@ -925,15 +948,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
       }
     } else if (_currentStep == 3) {
       if (!_tossIsReady) {
-        if (_tossCallingTeamId == null) {
-          _showSetupIssue('Please select which team calls the toss.');
-        } else if (_tossCall == null) {
-          _showSetupIssue('Please choose your call (HEADS or TAILS).');
-        } else if (_coinResult == null || _tossWinnerId == null) {
-          _showSetupIssue('Please flip the coin to determine the toss winner.');
-        } else {
-          _showSetupIssue('Please complete the toss decision.');
-        }
+        _showSetupIssue('Complete the toss and choose who bats first.');
         return;
       }
     } else if (_currentStep == 4) {
@@ -951,6 +966,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     }
     if (_currentStep < 5) {
       setState(() => _currentStep++);
+      if (_currentStep == 4) _persistDraft();
     } else {
       _startMatch();
     }
@@ -1311,28 +1327,6 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
             title: const Text('Date and Time'),
             subtitle: Text(
                 '${MaterialLocalizations.of(context).formatFullDate(_matchDate)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_matchDate))}'),
-            trailing: const Icon(Icons.calendar_today),
-            onTap: () async {
-              final selected = await showDatePicker(
-                context: context,
-                initialDate: _matchDate,
-                firstDate: DateTime.now().subtract(const Duration(days: 365)),
-                lastDate: DateTime.now().add(const Duration(days: 3650)),
-              );
-              if (selected == null || !context.mounted) return;
-              final time = await showTimePicker(
-                context: context,
-                initialTime: TimeOfDay.fromDateTime(_matchDate),
-              );
-              if (time != null) {
-                setState(() {
-                  _matchDate = DateTime(selected.year, selected.month,
-                      selected.day, time.hour, time.minute);
-                  _isScheduledDateCustom = true;
-                });
-                _persistDraft();
-              }
-            },
           ),
           const SizedBox(height: 8),
           const Text(
@@ -1581,12 +1575,12 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, color: Colors.black54),
                   ),
-                  if (isSelected && (isCaptain || isKeeper || canBowl))
+                  if (isSelected && (isCaptain || isKeeper || !canBowl))
                     Text(
                       [
                         if (isCaptain) 'C',
                         if (isKeeper) 'WK',
-                        if (canBowl) 'BOWL',
+                        if (!canBowl) 'Does not bowl in this match',
                       ].join(' · '),
                       style: const TextStyle(
                           fontSize: 11,
@@ -1650,29 +1644,6 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         });
         break;
       case 'bowler':
-        if (!eligible.contains(player.id) &&
-            player.bowlingStyle == BowlingStyle.none.name) {
-          final confirmed = await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: const Text('Override bowling profile?'),
-              content: Text(
-                '${player.name} is marked Does Not Bowl. Make them eligible for this match only?',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Make Eligible'),
-                ),
-              ],
-            ),
-          );
-          if (confirmed != true || !mounted) return;
-        }
         setState(() {
           if (!eligible.remove(player.id)) {
             eligible.add(player.id);
@@ -1720,7 +1691,10 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
       allowConsecutiveOvers: _allowConsecutiveOvers,
       perBowlerMaxOvers: limits,
     );
+    final sharedPlayerIssue = _sharedSquadPlayerIssue;
     final items = [
+      if (sharedPlayerIssue != null)
+        _SquadReadinessItem(false, sharedPlayerIssue),
       _SquadReadinessItem(
         selected.length >= _minimumPlayersRequired,
         selected.length >= _minimumPlayersRequired
@@ -1791,6 +1765,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
       title: const Text('Toss'),
       isActive: _currentStep >= 3,
       content: DigitalCoinTossWidget(
+        key: ValueKey((teamAId, teamBId)),
         teamAId: teamAId,
         teamAName: teamAName,
         teamBId: teamBId,
@@ -1819,14 +1794,6 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
             _tossWinnerId = null;
           });
           _persistDraft();
-        },
-        onConfirmToss: () {
-          if (_currentStep == 3 && _tossIsReady) {
-            setState(() {
-              _currentStep = 4;
-            });
-            _persistDraft();
-          }
         },
       ),
     );
@@ -1876,56 +1843,94 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
             ? _bowlerId
             : null;
 
+    final battingTeam = isTeamABatting ? _teamA : _teamB;
+    final bowlingTeam = isTeamABatting ? _teamB : _teamA;
     return Step(
       title: const Text('Openers'),
       isActive: _currentStep >= 4,
       content: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Opening Striker:',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            value: effectiveStrikerId,
-            hint: const Text('Select Striker'),
-            decoration: const InputDecoration(border: OutlineInputBorder()),
-            items: battingSquad
-                .where((p) => p.id != effectiveNonStrikerId)
-                .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
-                .toList(),
-            onChanged: (val) => setState(() => _strikerId = val),
+          _openerGroup(
+            'Batting first',
+            battingTeam?.name ?? 'Batting team',
+            Icons.sports_cricket_outlined,
+            [
+              _openerPicker(
+                label: 'Opening striker',
+                value: effectiveStrikerId,
+                players: battingSquad.where((p) => p.id != effectiveNonStrikerId),
+                onChanged: (value) => setState(() => _strikerId = value),
+              ),
+              const SizedBox(height: 12),
+              _openerPicker(
+                label: 'Opening non-striker',
+                value: effectiveNonStrikerId,
+                players: battingSquad.where((p) => p.id != effectiveStrikerId),
+                onChanged: (value) => setState(() => _nonStrikerId = value),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          const Text('Opening Non-Striker:',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            value: effectiveNonStrikerId,
-            hint: const Text('Select Non-Striker'),
-            decoration: const InputDecoration(border: OutlineInputBorder()),
-            items: battingSquad
-                .where((p) => p.id != effectiveStrikerId)
-                .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
-                .toList(),
-            onChanged: (val) => setState(() => _nonStrikerId = val),
-          ),
-          const SizedBox(height: 16),
-          const Text('Opening Bowler:',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            value: effectiveBowlerId,
-            hint: const Text('Select Opening Bowler'),
-            decoration: const InputDecoration(border: OutlineInputBorder()),
-            items: bowlingSquad
-                .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
-                .toList(),
-            onChanged: (val) => setState(() => _bowlerId = val),
+          const SizedBox(height: 12),
+          _openerGroup(
+            'Bowling first',
+            bowlingTeam?.name ?? 'Bowling team',
+            Icons.sports_baseball_outlined,
+            [
+              _openerPicker(
+                label: 'Opening bowler',
+                value: effectiveBowlerId,
+                players: bowlingSquad,
+                onChanged: (value) => setState(() => _bowlerId = value),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
+
+  Widget _openerGroup(String role, String team, IconData icon, List<Widget> fields) {
+    final textTheme = Theme.of(context).textTheme;
+    return AppCard(
+      elevated: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Icon(icon, color: AppColors.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(role, style: textTheme.labelLarge?.copyWith(color: AppColors.primary)),
+                  Text(team, style: textTheme.titleLarge),
+                ],
+              ),
+            ),
+          ]),
+          const SizedBox(height: 16),
+          ...fields,
+        ],
+      ),
+    );
+  }
+
+  Widget _openerPicker({
+    required String label,
+    required String? value,
+    required Iterable<PlayersTableData> players,
+    required ValueChanged<String?> onChanged,
+  }) => DropdownButtonFormField<String>(
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+        items: players.map((player) => DropdownMenuItem(
+          value: player.id,
+          child: Text(player.name, overflow: TextOverflow.ellipsis),
+        )).toList(),
+        onChanged: onChanged,
+      );
 
   void _sanitizeOpenerSelections() {
     final battingTeamId = _tossDecision == 'BAT'
@@ -1951,7 +1956,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     if (_strikerId != null && !battingIds.contains(_strikerId)) {
       _strikerId = null;
     }
-    if (_nonStrikerId != null && !battingIds.contains(_nonStrikerId)) {
+    if (_nonStrikerId == _strikerId || !battingIds.contains(_nonStrikerId)) {
       _nonStrikerId = null;
     }
     if (_bowlerId != null && !bowlingIds.contains(_bowlerId)) {
@@ -1962,261 +1967,115 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
   Step _buildConfirmationStep() {
     final teamAPlayers = _selectedPlayers(isTeamA: true);
     final teamBPlayers = _selectedPlayers(isTeamA: false);
-    final teamAReadiness = _squadReadiness(isTeamA: true);
-    final teamBReadiness = _squadReadiness(isTeamA: false);
     final localizations = MaterialLocalizations.of(context);
-    final venue = _venueController.text.trim().isEmpty
-        ? 'Local Field'
-        : _venueController.text.trim();
+    final venue = _venueController.text.trim();
+    final date = localizations.formatMediumDate(_matchDate);
+    final time = localizations.formatTimeOfDay(TimeOfDay.fromDateTime(_matchDate));
     final tossWinner = _tossWinnerId == _teamA?.id ? _teamA : _teamB;
-    final tossChoice = _tossDecision == 'BAT' ? 'bat first' : 'bowl first';
+    final tossChoice = _tossDecision == 'BAT' ? 'bat' : 'bowl';
+    final teamABatsFirst = _tossDecision == 'BAT'
+        ? _tossWinnerId == _teamA?.id
+        : _tossWinnerId == _teamB?.id;
+    final battingPlayers = teamABatsFirst ? teamAPlayers : teamBPlayers;
+    final bowlingPlayers = teamABatsFirst ? teamBPlayers : teamAPlayers;
+    final bowlerLimit = switch (_bowlerLimitMode) {
+      BowlerLimitMode.unlimited => 'No overs limit per bowler',
+      BowlerLimitMode.customPerBowler => 'Individual overs limits',
+      _ => '$_effectiveEqualBowlerLimit max per bowler',
+    };
+    final textTheme = Theme.of(context).textTheme;
 
     return Step(
       title: const Text('Review'),
       isActive: _currentStep >= 5,
-      content: TweenAnimationBuilder<double>(
+      content: Column(
         key: const ValueKey('premium-match-review'),
-        duration: const Duration(milliseconds: 240),
-        tween: Tween(begin: 0, end: 1),
-        builder: (context, value, child) => Opacity(
-          opacity: value,
-          child: Transform.translate(
-            offset: Offset(0, 12 * (1 - value)),
-            child: child,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!_reviewIsReady) ...[
+            AppCard(
+              color: AppColors.primaryTint,
+              elevated: false,
+              child: Text(_reviewReadinessIssue),
+            ),
+            const SizedBox(height: 12),
+          ],
+          _MatchReviewBanner(
+            teamA: _teamA,
+            teamB: _teamB,
+            teamABatsFirst: _tossIsReady ? teamABatsFirst : null,
+            schedule: '$date · $time',
+            venue: venue.isEmpty ? 'Local Field' : venue,
+            format: 'Custom · $_totalOvers overs · $_ballsPerOver balls per over',
+            toss: _tossIsReady
+                ? '${tossWinner?.name} won the toss and chose to $tossChoice.'
+                : null,
           ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Review Match',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+          const SizedBox(height: 12),
+          AppCard(
+            key: const ValueKey('review-openers'),
+            elevated: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Opening lineup', style: textTheme.titleMedium),
+                const SizedBox(height: 8),
+                _ReviewValue('Striker', _playerName(battingPlayers, _strikerId)),
+                _ReviewValue('Non-striker', _playerName(battingPlayers, _nonStrikerId)),
+                const Divider(height: 13, color: AppColors.outline),
+                _ReviewValue('Bowler', _playerName(bowlingPlayers, _bowlerId)),
+              ],
             ),
-            const SizedBox(height: 4),
-            const Text(
-              'Confirm the teams, roles, rules and opening players.',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 14),
-            _MatchReviewBanner(teamA: _teamA, teamB: _teamB),
-            const SizedBox(height: 14),
-            _ReviewSectionCard(
-              key: const ValueKey('review-match-summary'),
-              title: 'Match Summary',
-              icon: Icons.event_note_rounded,
-              child: LayoutBuilder(builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                final itemWidth = width >= 520 ? (width - 12) / 2 : width;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.location_on_outlined,
-                        label: 'Venue',
-                        value: venue),
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.calendar_today_outlined,
-                        label: 'Match Date',
-                        value: localizations.formatMediumDate(_matchDate)),
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.schedule_rounded,
-                        label: 'Time',
-                        value: localizations.formatTimeOfDay(
-                            TimeOfDay.fromDateTime(_matchDate))),
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.emoji_events_outlined,
-                        label: 'Match Type',
-                        value: 'Custom Match'),
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.timer_outlined,
-                        label: 'Total Overs',
-                        value: '$_totalOvers Overs'),
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.sports_cricket_outlined,
-                        label: 'Balls per Over',
-                        value: '$_ballsPerOver'),
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.rotate_right_rounded,
-                        label: 'Max Overs per Bowler',
-                        value: '$_customMaxOversPerBowler'),
-                    _ReviewFact(
-                        width: itemWidth,
-                        icon: Icons.casino_outlined,
-                        label: 'Toss',
-                        value:
-                            '${tossWinner?.name ?? 'Not selected'} · $tossChoice'),
-                  ],
-                );
-              }),
-            ),
-            const SizedBox(height: 14),
-            LayoutBuilder(builder: (context, constraints) {
-              final stack = constraints.maxWidth < 360;
-              final teamACard = _ReviewTeamCard(
-                team: _teamA,
-                playerCount: teamAPlayers.length,
-                captain: _playerName(_teamAPlayers, _teamACaptainId),
-                wicketkeeper: _playerName(_teamAPlayers, _teamAWicketkeeperId),
-              );
-              final teamBCard = _ReviewTeamCard(
-                team: _teamB,
-                playerCount: teamBPlayers.length,
-                captain: _playerName(_teamBPlayers, _teamBCaptainId),
-                wicketkeeper: _playerName(_teamBPlayers, _teamBWicketkeeperId),
-              );
-              if (stack) {
-                return Column(children: [
-                  teamACard,
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text('VS',
-                        style: TextStyle(fontWeight: FontWeight.w900)),
-                  ),
-                  teamBCard,
-                ]);
-              }
-              return IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: teamACard),
-                    const SizedBox(
-                      width: 34,
-                      child: Center(
-                        child: Text('VS',
-                            style: TextStyle(fontWeight: FontWeight.w900)),
-                      ),
-                    ),
-                    Expanded(child: teamBCard),
-                  ],
-                ),
-              );
-            }),
-            const SizedBox(height: 14),
-            _ReviewSectionCard(
-              key: const ValueKey('review-squads'),
-              title: 'Squad Summary',
-              icon: Icons.groups_2_outlined,
-              padding: EdgeInsets.zero,
-              child: Column(children: [
-                _ReviewSquadTile(
-                  teamName: _teamA?.name ?? 'Team A',
-                  players: teamAPlayers,
-                  captainId: _teamACaptainId,
-                  wicketkeeperId: _teamAWicketkeeperId,
-                ),
-                const Divider(),
-                _ReviewSquadTile(
-                  teamName: _teamB?.name ?? 'Team B',
-                  players: teamBPlayers,
-                  captainId: _teamBCaptainId,
-                  wicketkeeperId: _teamBWicketkeeperId,
-                ),
-              ]),
-            ),
-            const SizedBox(height: 14),
-            _ReviewSectionCard(
-              key: const ValueKey('review-match-rules'),
-              title: 'Match Rules',
-              icon: Icons.rule_rounded,
-              child: Column(children: [
-                _ReviewRule(text: 'Custom limited-overs match'),
-                _ReviewRule(
-                    text: '$_totalOvers overs · $_ballsPerOver balls per over'),
-                _ReviewRule(
-                    text:
-                        'Maximum $_customMaxOversPerBowler over${_customMaxOversPerBowler == 1 ? '' : 's'} per bowler'),
-                _ReviewRule(
-                    text: _allowConsecutiveOvers
-                        ? 'Consecutive overs allowed'
-                        : 'Consecutive overs not allowed'),
-                _ReviewRule(
-                    text: _allowTacticalMidOverReplacement
-                        ? 'Tactical mid-over replacement allowed'
-                        : 'Mid-over replacement for incapacity only'),
-              ]),
-            ),
-            const SizedBox(height: 14),
-            _ReviewSectionCard(
-              key: const ValueKey('review-ready-status'),
-              title: 'Ready Status',
-              icon: Icons.verified_outlined,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
+          ),
+          const SizedBox(height: 12),
+          AppCard(
+            elevated: false,
+            padding: EdgeInsets.zero,
+            child: Column(children: [
+              ExpansionTile(
+                key: const ValueKey('review-squads'),
+                leading: const Icon(Icons.groups_outlined),
+                title: const Text('Squads'),
+                subtitle: Text('${teamAPlayers.length} and ${teamBPlayers.length} players'),
+                shape: const Border(),
                 children: [
-                  _ReviewValidationChip(
-                      valid: _teamValidation.isValid,
-                      label: 'Both teams selected'),
-                  _ReviewValidationChip(
-                      valid: _hasValidCaptains, label: 'Captains assigned'),
-                  _ReviewValidationChip(
-                      valid: _teamAWicketkeeperId == null ||
-                          _selectedASquad.contains(_teamAWicketkeeperId),
-                      label: _teamAWicketkeeperId == null
-                          ? 'Team A keeper optional'
-                          : 'Team A keeper assigned'),
-                  _ReviewValidationChip(
-                      valid: _teamBWicketkeeperId == null ||
-                          _selectedBSquad.contains(_teamBWicketkeeperId),
-                      label: _teamBWicketkeeperId == null
-                          ? 'Team B keeper optional'
-                          : 'Team B keeper assigned'),
-                  _ReviewValidationChip(
-                      valid: teamAReadiness.isValid && teamBReadiness.isValid,
-                      label: 'Squads ready'),
-                  _ReviewValidationChip(
-                      valid: teamAReadiness.items.last.isValid &&
-                          teamBReadiness.items.last.isValid,
-                      label: 'Bowling rules valid'),
-                  _ReviewValidationChip(
-                      valid: _strikerId != null &&
-                          _nonStrikerId != null &&
-                          _bowlerId != null &&
-                          _strikerId != _nonStrikerId,
-                      label: 'Opening players selected'),
+                  _ReviewSquadTile(
+                    teamName: _teamA?.name ?? 'Team A',
+                    players: teamAPlayers,
+                    captainId: _teamACaptainId,
+                    wicketkeeperId: _teamAWicketkeeperId,
+                  ),
+                  _ReviewSquadTile(
+                    teamName: _teamB?.name ?? 'Team B',
+                    players: teamBPlayers,
+                    captainId: _teamBCaptainId,
+                    wicketkeeperId: _teamBWicketkeeperId,
+                  ),
                 ],
               ),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: _reviewIsReady
-                    ? AppColors.primaryTint
-                    : const Color(0xFFFFF4E5),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(children: [
-                Icon(
-                  _reviewIsReady
-                      ? Icons.sports_cricket_rounded
-                      : Icons.warning_amber_rounded,
-                  color: _reviewIsReady
-                      ? AppColors.primary
-                      : Colors.orange.shade800,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    _reviewIsReady
-                        ? 'All set! Time for the match.'
-                        : _reviewReadinessIssue,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+              const Divider(height: 1, color: AppColors.outline),
+              ExpansionTile(
+                key: const ValueKey('review-match-rules'),
+                leading: const Icon(Icons.rule_outlined),
+                title: const Text('Bowling rules'),
+                subtitle: Text(bowlerLimit),
+                shape: const Border(),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                children: [
+                  _ReviewValue('Consecutive overs', _allowConsecutiveOvers ? 'Allowed' : 'Not allowed'),
+                  _ReviewValue(
+                    'Mid-over replacement',
+                    _allowTacticalMidOverReplacement ? 'Tactical changes allowed' : 'Incapacity only',
                   ),
-                ),
-              ]),
-            ),
-          ],
-        ),
+                  if (_bowlerLimitMode == BowlerLimitMode.customPerBowler)
+                    for (final player in [...teamAPlayers, ...teamBPlayers])
+                      if (_perBowlerMaxOvers.containsKey(player.id))
+                        _ReviewValue(player.name, '${_perBowlerMaxOvers[player.id]} overs'),
+                ],
+              ),
+            ]),
+          ),
+        ],
       ),
     );
   }
@@ -2244,6 +2103,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
       _squadReadiness(isTeamA: true).isValid &&
       _squadReadiness(isTeamA: false).isValid &&
       _hasValidCaptains &&
+      _tossIsReady &&
       _strikerId != null &&
       _nonStrikerId != null &&
       _strikerId != _nonStrikerId &&
@@ -2254,6 +2114,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     final squadIssue = _firstSquadReadinessIssue;
     if (squadIssue != null) return squadIssue;
     if (!_hasValidCaptains) return 'Assign one captain to each playing squad.';
+    if (!_tossIsReady) return 'Complete the toss before starting the match.';
     if (_strikerId == null || _nonStrikerId == null || _bowlerId == null) {
       return 'Select the opening batters and opening bowler.';
     }
@@ -2274,245 +2135,110 @@ class _SquadReadinessItem {
 class _MatchReviewBanner extends StatelessWidget {
   final TeamsTableData? teamA;
   final TeamsTableData? teamB;
+  final bool? teamABatsFirst;
+  final String schedule;
+  final String venue;
+  final String format;
+  final String? toss;
 
-  const _MatchReviewBanner({required this.teamA, required this.teamB});
-
-  String _initials(String? name) {
-    final words = (name ?? '').trim().split(RegExp(r'\s+'));
-    if (words.isEmpty || words.first.isEmpty) return 'T';
-    return words.take(2).map((word) => word[0].toUpperCase()).join();
-  }
-
-  @override
-  Widget build(BuildContext context) => Container(
-        key: const ValueKey('review-match-banner'),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [AppColors.primaryDark, AppColors.primary],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(22),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x2607513B),
-              blurRadius: 22,
-              offset: Offset(0, 10),
-            ),
-          ],
-        ),
-        child: Row(children: [
-          Expanded(
-            child: _ReviewBannerTeam(
-              initials: _initials(teamA?.name),
-              name: teamA?.name ?? 'Team A',
-            ),
-          ),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .14),
-              borderRadius: BorderRadius.circular(99),
-              border: Border.all(color: Colors.white24),
-            ),
-            child: const Text(
-              'VS',
-              style: TextStyle(
-                color: AppColors.accent,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-          ),
-          Expanded(
-            child: _ReviewBannerTeam(
-              initials: _initials(teamB?.name),
-              name: teamB?.name ?? 'Team B',
-            ),
-          ),
-        ]),
-      );
-}
-
-class _ReviewBannerTeam extends StatelessWidget {
-  final String initials;
-  final String name;
-
-  const _ReviewBannerTeam({required this.initials, required this.name});
-
-  @override
-  Widget build(BuildContext context) => Column(children: [
-        CircleAvatar(
-          radius: 25,
-          backgroundColor: Colors.white,
-          child: Text(
-            initials,
-            style: const TextStyle(
-              color: AppColors.primary,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-        ),
-        const SizedBox(height: 9),
-        Text(
-          name,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ]);
-}
-
-class _ReviewSectionCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Widget child;
-  final EdgeInsetsGeometry padding;
-
-  const _ReviewSectionCard({
-    super.key,
-    required this.title,
-    required this.icon,
-    required this.child,
-    this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 16),
+  const _MatchReviewBanner({
+    required this.teamA,
+    required this.teamB,
+    required this.teamABatsFirst,
+    required this.schedule,
+    required this.venue,
+    required this.format,
+    required this.toss,
   });
 
   @override
-  Widget build(BuildContext context) => Card(
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-            child: Row(children: [
-              Icon(icon, size: 20, color: AppColors.primary),
-              const SizedBox(width: 8),
-              Text(
-                title,
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return AppCard(
+      key: const ValueKey('review-match-banner'),
+      color: AppColors.heroInk,
+      elevated: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(child: _teamName(context, teamA?.name ?? 'Team A')),
+              SizedBox(
+                width: 32,
+                child: Text(
+                  'vs',
+                  textAlign: TextAlign.center,
+                  style: textTheme.labelMedium?.copyWith(color: AppColors.heroLabel),
+                ),
               ),
-            ]),
+              Expanded(child: _teamName(context, teamB?.name ?? 'Team B')),
+            ],
           ),
-          Padding(padding: padding, child: child),
-        ]),
+          if (teamABatsFirst case final batsFirst?) ...[
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _teamRole(batsFirst ? 'Batting first' : 'Bowling first')),
+                const SizedBox(width: 32),
+                Expanded(child: _teamRole(batsFirst ? 'Bowling first' : 'Batting first')),
+              ],
+            ),
+          ],
+          const Divider(height: 22, color: Colors.white24),
+          Text(format, style: textTheme.labelLarge?.copyWith(color: Colors.white)),
+          const SizedBox(height: 4),
+          Text('$venue · $schedule', style: const TextStyle(color: AppColors.heroLabel)),
+          if (toss != null) ...[
+            const SizedBox(height: 6),
+            Text(toss!, style: const TextStyle(color: AppColors.heroLabel)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _teamName(BuildContext context, String name) => Text(
+        name,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+            ),
+      );
+
+  Widget _teamRole(String role) => Text(
+        role,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: AppColors.heroAccent),
       );
 }
 
-class _ReviewFact extends StatelessWidget {
-  final double width;
-  final IconData icon;
+class _ReviewValue extends StatelessWidget {
   final String label;
   final String value;
 
-  const _ReviewFact({
-    required this.width,
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: width,
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: AppColors.primaryTint,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, size: 19, color: AppColors.primary),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label,
-                  style: const TextStyle(
-                      fontSize: 11, color: AppColors.textSecondary)),
-              const SizedBox(height: 2),
-              Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
-            ]),
-          ),
-        ]),
-      );
-}
-
-class _ReviewTeamCard extends StatelessWidget {
-  final TeamsTableData? team;
-  final int playerCount;
-  final String captain;
-  final String wicketkeeper;
-
-  const _ReviewTeamCard({
-    required this.team,
-    required this.playerCount,
-    required this.captain,
-    required this.wicketkeeper,
-  });
-
-  @override
-  Widget build(BuildContext context) => Card(
-        key: ValueKey('review-team-${team?.id ?? 'unknown'}'),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            CircleAvatar(
-              backgroundColor: AppColors.primaryTint,
-              foregroundColor: AppColors.primary,
-              child: Text(
-                (team?.shortName.isNotEmpty ?? false)
-                    ? team!.shortName.substring(0, 1).toUpperCase()
-                    : 'T',
-                style: const TextStyle(fontWeight: FontWeight.w900),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(team?.name ?? 'Team',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w900)),
-            const SizedBox(height: 8),
-            _TeamDetail(
-                icon: Icons.check_circle_outline, text: '$playerCount players'),
-            _TeamDetail(
-                icon: Icons.workspace_premium_outlined,
-                text: 'Captain: $captain'),
-            _TeamDetail(
-                icon: Icons.sports_handball_outlined,
-                text: 'Keeper: $wicketkeeper'),
-          ]),
-        ),
-      );
-}
-
-class _TeamDetail extends StatelessWidget {
-  final IconData icon;
-  final String text;
-
-  const _TeamDetail({required this.icon, required this.text});
+  const _ReviewValue(this.label, this.value);
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 5),
-        child: Row(children: [
-          Icon(icon, size: 15, color: AppColors.primary),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(text,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12)),
-          ),
-        ]),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(label, style: const TextStyle(color: AppColors.textSecondary)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
       );
 }
 
@@ -2539,66 +2265,19 @@ class _ReviewSquadTile extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ExpansionTile(
-        key: ValueKey('review-squad-$teamName'),
-        initiallyExpanded: false,
-        title:
-            Text(teamName, style: const TextStyle(fontWeight: FontWeight.w800)),
-        subtitle: Text('${players.length} selected players'),
-        children: players
-            .map((player) => ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.check_circle,
-                      size: 18, color: AppColors.primary),
-                  title: Text(_displayName(player)),
-                ))
-            .toList(),
-      );
-}
-
-class _ReviewRule extends StatelessWidget {
-  final String text;
-
-  const _ReviewRule({required this.text});
-
-  @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(children: [
-          const Icon(Icons.check_rounded, size: 17, color: AppColors.primary),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text)),
-        ]),
-      );
-}
-
-class _ReviewValidationChip extends StatelessWidget {
-  final bool valid;
-  final String label;
-
-  const _ReviewValidationChip({required this.valid, required this.label});
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: valid ? AppColors.primaryTint : const Color(0xFFFFE9E5),
-          borderRadius: BorderRadius.circular(99),
-          border: Border.all(
-            color: valid ? AppColors.outline : const Color(0xFFF2B8AE),
-          ),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(teamName, style: Theme.of(context).textTheme.titleSmall),
+            for (final player in players)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(_displayName(player)),
+              ),
+          ],
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(valid ? Icons.check_circle : Icons.error_outline,
-              size: 15, color: valid ? AppColors.primary : AppColors.wicketRed),
-          const SizedBox(width: 5),
-          Text(label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: valid ? AppColors.primaryDark : AppColors.wicketRed,
-              )),
-        ]),
       );
 }
 

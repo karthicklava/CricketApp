@@ -100,6 +100,56 @@ class RecordingBackupSyncManager extends Fake implements SyncManager {
 }
 
 void main() {
+  test('guest backup waits for durable finalization and can resume the same batch',
+      () async {
+    final source = AppDatabase.forTesting(NativeDatabase.memory());
+    final destination = AppDatabase.forTesting(NativeDatabase.memory());
+    final sync = RecordingBackupSyncManager();
+    addTearDown(source.close);
+    addTearDown(destination.close);
+    addTearDown(sync.engine.dispose);
+    const match = '9e2c6b07-c55b-4eb2-a8b5-df460110bb23';
+    const activeDelivery = 'd875659d-7be6-4e21-aab4-d3ddab4749cc';
+
+    await source.createMatch(MatchesTableCompanion.insert(
+      id: match, teamAId: 'team-a', teamBId: 'team-b', scheduledAt: 1,
+      status: const Value('completed'), endedAt: const Value(1000),
+      currentScorerDeviceId: 'device', createdAt: 1,
+    ));
+    for (final eventId in ['reversed', activeDelivery]) {
+      await source.into(source.deliveriesTable).insert(DeliveriesTableCompanion.insert(
+        eventId: eventId, matchId: match, inningsId: '${match}_inn_1',
+        overNumber: 0, legalBallNumber: 1, eventSequence: 1,
+        strikerId: 'p1', nonStrikerId: 'p2', bowlerId: 'p3',
+        scorerDeviceId: 'device', previousEventHash: '', clientTimestamp: 1,
+        isReversed: Value(eventId == 'reversed'),
+      ));
+    }
+
+    Future<bool> backup() => GuestBackupService(source, sync, null, destination)
+        .startGuestBackup('firebase-user', resolvedProfileId: 'profile');
+
+    expect(await backup(), isFalse);
+    final queued = await destination.getSyncQueueItemsForRecovery();
+    final seed = queued.singleWhere((item) => item.entityType == 'match');
+    final finalization = queued.singleWhere((item) => item.entityType == 'match_end');
+    final delivery = queued.singleWhere((item) => item.entityType == 'delivery');
+    expect(jsonDecode(seed.payloadJson)['status'], 'live');
+    expect(jsonDecode(finalization.payloadJson)['delivery_ids'], [activeDelivery]);
+    expect(delivery.entityId, activeDelivery);
+    expect(finalization.priority, greaterThan(delivery.priority));
+
+    for (final row in queued.where((item) => item.id != finalization.id)) {
+      await destination.updateSyncItemStatus(row.id, 'synced');
+    }
+    expect(await backup(), isFalse);
+    expect((await destination.getSyncQueueItemsForRecovery()).single.id, finalization.id);
+    await destination.updateSyncItemStatus(finalization.id, 'synced');
+    expect(await backup(), isTrue);
+    expect(await destination.getSyncQueueItemsForRecovery(), isEmpty);
+    expect(await destination.select(destination.syncQueueTable).get(), hasLength(queued.length));
+  });
+
   test('guest innings payload counts legal deliveries only', () async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);

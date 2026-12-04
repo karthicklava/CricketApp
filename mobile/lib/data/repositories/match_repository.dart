@@ -272,7 +272,17 @@ profileId=${fbUser?.uid ?? 'guest'}''');
 
   Future<List<MatchesTableData>> getDraftMatches() => _db.getDraftMatches();
 
-  Future<void> deleteDraftMatch(String matchId) => _db.deleteDraftMatch(matchId);
+  Future<void> deleteDraftMatch(String matchId) async {
+    User? firebaseUser;
+    try {
+      firebaseUser = FirebaseAuth.instance.currentUser;
+    } catch (_) {}
+    final syncDeletion = firebaseUser != null && _syncManager != null;
+    await _db.deleteDraftMatch(matchId, syncDeletion: syncDeletion);
+    if (syncDeletion) {
+      unawaited(_syncManager!.triggerSync(reason: 'delete_match_draft'));
+    }
+  }
 
   Future<List<MatchesTableData>> getRecentMatches() => _db.getRecentMatches();
 
@@ -308,8 +318,10 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         jsonEncode(completedState.toJson()),
         completedState.endedAt,
         completedState.awards.map(_awardCompanion).toList(),
-        completedState.awards.map(_awardSyncCompanion).toList(),
+        queueScoringCompletion: true,
       );
+      final manager = _syncManager;
+      if (manager != null) unawaited(manager.triggerSync(reason: 'match_completed'));
       AnalyticsService.logMatchCompleted(
         matchId: state.matchId,
         resultType: state.resultType,
@@ -535,16 +547,6 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         overrideReason: Value(award.overrideReason),
       );
 
-  SyncQueueTableCompanion _awardSyncCompanion(MatchAward award) =>
-      SyncQueueTableCompanion.insert(
-        eventId: Value(award.id),
-        matchId: Value(award.matchId),
-        payloadJson: Value(jsonEncode({
-          'type': 'MATCH_AWARD_UPSERTED',
-          'award': award.toJson(),
-        })),
-      );
-
   Future<List<MatchAward>> loadMatchAwards(String matchId) async {
     final rows = await _db.getMatchAwards(matchId);
     return rows
@@ -580,7 +582,6 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       jsonEncode(updated.toJson()),
       updated.endedAt,
       result.awards.map(_awardCompanion).toList(),
-      result.awards.map(_awardSyncCompanion).toList(),
     );
     return result;
   }

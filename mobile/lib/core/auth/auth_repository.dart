@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../services/supabase_service.dart';
 import '../utils/phone_number_util.dart';
 import '../../data/cloud/repositories/cloud_identity_repository.dart';
@@ -14,7 +15,9 @@ class AuthRepository {
   final SharedPreferences _prefs;
   final AuthService _authService;
   final CloudIdentityRepository _identityRepository;
-  final AppDatabase? _db;
+  final AppDatabase? _legacyDatabase;
+  final AppDatabase? Function(String uid)? accountDatabase;
+  final bool usesAccountScopedStorage;
 
   static const String keyUserMode = 'auth_user_mode';
   static const String keyUserDisplayName = 'auth_user_display_name';
@@ -27,9 +30,11 @@ class AuthRepository {
     AuthService? authService,
     CloudIdentityRepository? identityRepository,
     AppDatabase? db,
+    this.accountDatabase,
+    this.usesAccountScopedStorage = false,
   })  : _authService = authService ?? FirebaseAuthService(),
         _identityRepository = identityRepository ?? CloudIdentityRepository(),
-        _db = db;
+        _legacyDatabase = db;
 
   AuthService get authService => _authService;
 
@@ -215,7 +220,7 @@ stack=$diagStack''');
               ? null
               : cachedName ??
                   (legacyCacheMatches
-                      ? await _verifiedLegacyPlayerName(verifiedPhone)
+                      ? await _verifiedLegacyPlayerName(user.id!, verifiedPhone)
                       : null));
       final requiresSetup = name == null;
       debugPrint(
@@ -230,11 +235,11 @@ stack=$diagStack''');
     }
   }
 
-  Future<String?> _verifiedLegacyPlayerName(String? verifiedPhone) async {
+  Future<String?> _verifiedLegacyPlayerName(String uid, String? verifiedPhone) async {
     final localName = AuthUser.usableDisplayName(
       _prefs.getString(keyLegacyPersonalizationName),
     );
-    final db = _db;
+    final db = accountDatabase?.call(uid) ?? _legacyDatabase;
     if (verifiedPhone == null || localName == null || db == null) return null;
 
     final matchingPlayers = (await db.getAllPlayers())
@@ -343,11 +348,27 @@ stack=$stackTrace''');
     await _prefs.setString(keyUserDisplayNameOwner, userId);
   }
 
+  Future<Map<String, dynamic>?> fetchGuestProfileSetup() async {
+    final client = SupabaseService.client;
+    if (client == null) return null;
+    try {
+      final result = await client.rpc('get_guest_player_profile_setup_rpc');
+      return result as Map<String, dynamic>?;
+    } on PostgrestException catch (error) {
+      if (!_isMissingSetupRpc(error)) rethrow;
+      return null;
+    }
+  }
+
+  bool _isMissingSetupRpc(PostgrestException error) =>
+      error.code == 'PGRST202' || error.code == '42883';
+
   /// Completes profile setup only after confirming the authenticated account.
   Future<String> upsertProfile({
     required String userId,
     required String displayName,
     required String phone,
+    Map<String, String>? playingDetails,
   }) async {
     final name = AuthUser.usableDisplayName(displayName);
     if (name == null) throw StateError('Please enter your player name.');
@@ -366,17 +387,31 @@ stack=$stackTrace''');
         return existingName;
       }
 
-      final result = await _identityRepository.syncUserIdentity(
-        rawPhone: phone,
-        displayName: name,
-      );
-      if (result == null || result.profileId.isEmpty || result.hasConflict) {
-        throw StateError('Profile setup was not accepted.');
+      final client = SupabaseService.client;
+      String? profileId;
+      if (playingDetails != null && client != null) {
+        try {
+          final result = await client.rpc('complete_player_profile_setup_rpc',
+              params: {'p_name': name, ...playingDetails});
+          profileId = (result as Map<String, dynamic>)['profile_id'] as String;
+        } on PostgrestException catch (error) {
+          if (!_isMissingSetupRpc(error)) rethrow;
+        }
+      }
+      if (profileId == null) {
+        final result = await _identityRepository.syncUserIdentity(
+          rawPhone: phone,
+          displayName: name,
+        );
+        if (result == null || result.profileId.isEmpty || result.hasConflict) {
+          throw StateError('Profile setup was not accepted.');
+        }
+        profileId = result.profileId;
       }
       final saved = await fetchProfile(userId);
       final savedName =
           AuthUser.usableDisplayName(saved?['display_name'] as String?);
-      if (savedName == null || saved?['id'] != result.profileId) {
+      if (savedName == null || saved?['id'] != profileId) {
         throw StateError('Saved profile could not be verified.');
       }
       await _cacheProfileName(userId, savedName);
@@ -388,25 +423,24 @@ stack=$stackTrace''');
     }
   }
 
-  /// Signs out of the authentication session and isolates local SQLite dataset.
-  Future<void> signOut() async {
-    try {
-      await _authService.signOut();
-    } catch (e) {
-      debugPrint('[TurfScore:AuthRepository] Sign out warning: $e');
+  /// Leaves a shared database intact. A populated database must stay bound
+  /// to the active account until account-scoped storage is available.
+  Future<void> ensureCanSignOut() async {
+    if (!usesAccountScopedStorage &&
+        await _legacyDatabase?.hasLocalScoringData() == true) {
+      throw StateError(
+        'Sign out is unavailable while this device contains local scoring data.',
+      );
     }
+  }
+
+  Future<void> signOut() async {
+    await ensureCanSignOut();
+    await _authService.signOut();
     SupabaseService.clearProfileCache();
     await _prefs.setString(keyUserMode, 'unauthenticated');
     await _prefs.remove(keyUserDisplayName);
     await _prefs.remove(keyUserDisplayNameOwner);
     await _prefs.remove(keyUserPhone);
-    if (_db != null) {
-      try {
-        await _db!.clearAllData();
-      } catch (e) {
-        debugPrint(
-            '[TurfScore:AuthRepository] Clear local db on signOut error: $e');
-      }
-    }
   }
 }

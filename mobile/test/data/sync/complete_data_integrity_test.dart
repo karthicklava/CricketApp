@@ -301,7 +301,7 @@ void main() {
           inningsId: drift.Value('${matchId}_inn_2'),
           overNumber: const drift.Value(0),
           legalBallNumber: drift.Value(i),
-          eventSequence: drift.Value(i),
+          eventSequence: drift.Value(6 + i),
           sequenceInOver: drift.Value(i),
           strikerId: drift.Value(p4),
           nonStrikerId: drift.Value(p5),
@@ -325,6 +325,13 @@ void main() {
           clientTimestamp: drift.Value(1788116750000 + i),
         ));
       }
+
+      final deliveries = await db.getDeliveriesForMatch(matchId);
+      stateJsonMap['events'] = deliveries.map((delivery) => delivery.toJson()).toList();
+      await (db.update(db.matchesTable)..where((m) => m.id.equals(matchId)))
+          .write(MatchesTableCompanion(
+        stateJson: drift.Value(jsonEncode(stateJsonMap)),
+      ));
 
       final profileId = const Uuid().v4();
       final success = await backupService.startGuestBackup(
@@ -351,8 +358,9 @@ void main() {
       expect(matchPayload['max_overs_per_bowler'], equals(1));
       expect(matchPayload['allow_consecutive_overs'], equals(false));
       expect(matchPayload['venue_name'], equals('Chepauk Stadium'));
-      expect(matchPayload['match_date'], isNotNull);
-      expect(matchPayload['status'], equals('completed'));
+      expect(matchPayload['created_at'], isNotNull);
+      expect(matchPayload.containsKey('match_date'), isFalse);
+      expect(matchPayload['status'], equals('live'));
       expect(matchPayload['created_by_profile_id'], equals(profileId));
 
       // Toss & Roles
@@ -361,18 +369,22 @@ void main() {
       expect(matchPayload['toss_decision'], equals('BAT'));
       expect(matchPayload['toss_call'], equals('HEADS'));
       expect(matchPayload['coin_result'], equals('HEADS'));
-      expect(matchPayload['batting_first_team_id'], equals(teamAId));
+      expect(matchPayload.containsKey('batting_first_team_id'), isFalse);
       expect(matchPayload['team_a_captain_id'], equals(p1));
       expect(matchPayload['team_b_captain_id'], equals(p4));
       expect(matchPayload['team_a_wicketkeeper_id'], equals(p1));
       expect(matchPayload['team_b_wicketkeeper_id'], equals(p5));
 
-      // Outcomes from stateJson
-      expect(matchPayload['winner_team_id'], equals(teamAId));
-      expect(matchPayload['loser_team_id'], equals(teamBId));
-      expect(matchPayload['result_type'], equals('winByRuns'));
-      expect(matchPayload['result_text'], equals('Chennai Kings won by 4 runs'));
-      expect(matchPayload['ended_at'], isNotNull);
+      // Finalization carries the outcome and the active delivery ledger.
+      final endItem = queue.singleWhere((i) => i.entityType == 'match_end');
+      final finalization = jsonDecode(endItem.payloadJson) as Map<String, dynamic>;
+      expect(finalization['status'], 'completed');
+      expect(finalization['delivery_ids'], hasLength(12));
+      expect(finalization['winner_team_id'], equals(teamAId));
+      expect(finalization['loser_team_id'], equals(teamBId));
+      expect(finalization['result_type'], equals('winByRuns'));
+      expect(finalization['result_text'], equals('Chennai Kings won by 4 runs'));
+      expect(finalization['ended_at'], isNotNull);
 
       // 2. INNINGS AUDIT
       final inningsItems = queue.where((i) => i.entityType == 'innings').toList();

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/repositories/team_repository.dart';
 import '../../data/local/database.dart';
 import '../../core/theme.dart';
+import '../common/widgets/sports_ui.dart';
 import '../../core/utils/phone_number_util.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'package:uuid/uuid.dart';
@@ -161,7 +162,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
           content: Text(
             widget.returnToMatchSetup
                 ? 'Player added to ${_team?.name ?? "team"}.'
-                : 'Player saved to roster',
+                : 'Player added to squad',
           ),
         ),
       );
@@ -579,6 +580,22 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
   }
 
   void _showAddRegisteredPlayerSheet() {
+    if (!ref.read(authNotifierProvider).isAuthenticated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Sign in to search registered players.'),
+          action: SnackBarAction(
+            label: 'Sign in',
+            onPressed: () {
+              ref.read(authNotifierProvider.notifier).clearError();
+              context.push('/auth/phone');
+            },
+          ),
+        ),
+      );
+      return;
+    }
+
     final phoneSearchController = TextEditingController();
     Map<String, dynamic>? searchResult;
     bool isSearching = false;
@@ -1076,7 +1093,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     );
   }
 
-  void _submitRoster() {
+  void _finishSquadSetup() {
     if (widget.returnToMatchSetup) {
       if (_players.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1094,27 +1111,16 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     final hasWicketKeeper = _players.any((p) => p.isWicketKeeper);
 
     if (!hasCaptain || !hasWicketKeeper) {
-      String missing = '';
-      if (!hasCaptain && !hasWicketKeeper) {
-        missing = 'at least one Captain and one Wicket-Keeper';
-      } else if (!hasCaptain) {
-        missing = 'at least one Captain';
-      } else {
-        missing = 'at least one Wicket-Keeper';
-      }
+      final missing = [
+        if (!hasCaptain) 'a captain',
+        if (!hasWicketKeeper) 'a wicketkeeper',
+      ].join(' and ');
 
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.orange),
-              SizedBox(width: 8),
-              Text('Roster Validation Error'),
-            ],
-          ),
-          content:
-              Text('Please assign $missing to the team roster before saving.'),
+          title: const Text('Complete squad setup'),
+          content: Text('Assign $missing before continuing.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -1165,14 +1171,42 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     }
   }
 
+  Widget _buildSquadRole(String role, IconData icon, PlayersTableData? player) {
+    final needsAssignment = player == null && !widget.returnToMatchSetup;
+    final textTheme = Theme.of(context).textTheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: AppColors.primary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(role, style: textTheme.labelMedium),
+              const SizedBox(height: 2),
+              Text(
+                player?.name ?? (needsAssignment ? 'Needs assignment' : 'Not assigned'),
+                style: textTheme.bodyMedium?.copyWith(
+                  color: needsAssignment ? AppColors.accent : AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final hasCaptain = _players.any((p) => p.isCaptain);
-    final hasWicketKeeper = _players.any((p) => p.isWicketKeeper);
+    final captain = _players.where((player) => player.isCaptain).firstOrNull;
+    final wicketkeeper = _players.where((player) => player.isWicketKeeper).firstOrNull;
+    final playerCount = _players.length;
 
     final showBatting = _selectedRole == 'batter' ||
         _selectedRole == 'allRounder' ||
@@ -1182,131 +1216,49 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
         _selectedRole == 'bowler' || _selectedRole == 'allRounder';
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text('${_team?.name ?? "Team"} Roster'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.check),
-            tooltip: 'Save Roster',
-            onPressed: _submitRoster,
+      appBar: AppBar(title: const Text('Team Squad')),
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(top: BorderSide(color: AppColors.outline)),
+        ),
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: PrimaryButton(
+            label: 'Done',
+            onPressed: _finishSquadSetup,
           ),
-        ],
+        ),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Roster Overview Card & Validation Summary
-            Card(
-              color: AppColors.primary,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(_team?.name ?? '',
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 4),
-                            Text('${_players.length} Players in Squad',
-                                style: const TextStyle(color: Colors.white70)),
-                          ],
-                        ),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.accent,
-                              foregroundColor: Colors.white),
-                          icon: const Icon(Icons.save),
-                          label: const Text('SAVE ROSTER',
-                              style: TextStyle(fontWeight: FontWeight.bold)),
-                          onPressed: _submitRoster,
-                        ),
-                      ],
+            AppCard(
+              elevated: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _team?.name ?? 'Team',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
-                    const Divider(color: Colors.white30, height: 24),
-
-                    // Role Validation Indicators
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: hasCaptain
-                                  ? Colors.green.shade800
-                                  : Colors.red.shade900,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                    hasCaptain
-                                        ? Icons.check_circle
-                                        : Icons.error,
-                                    color: Colors.white,
-                                    size: 16),
-                                const SizedBox(width: 6),
-                                Text(
-                                  hasCaptain
-                                      ? 'Captain Assigned'
-                                      : 'Captain Required',
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: hasWicketKeeper
-                                  ? Colors.green.shade800
-                                  : Colors.red.shade900,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                    hasWicketKeeper
-                                        ? Icons.check_circle
-                                        : Icons.error,
-                                    color: Colors.white,
-                                    size: 16),
-                                const SizedBox(width: 6),
-                                Text(
-                                  hasWicketKeeper
-                                      ? 'WicketKeeper Assigned'
-                                      : 'WK Required',
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$playerCount ${playerCount == 1 ? 'player' : 'players'}',
+                    style: const TextStyle(color: AppColors.textSecondary),
+                  ),
+                  const Divider(height: 24, color: AppColors.outline),
+                  _buildSquadRole('Captain', Icons.stars_outlined, captain),
+                  const SizedBox(height: 12),
+                  _buildSquadRole(
+                    'Wicketkeeper', Icons.sports_cricket_outlined, wicketkeeper,
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 20),
@@ -1526,6 +1478,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+                    isExpanded: true,
                       value: _selectedRole,
                       decoration: const InputDecoration(
                           labelText: 'Player Primary Role',
@@ -1664,16 +1617,9 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
             ),
             const SizedBox(height: 24),
 
-            // Roster Player List Section
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Current Squad Roster',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                Text('${_players.length} Players',
-                    style: const TextStyle(color: Colors.grey)),
-              ],
+            const Text(
+              'Squad Players',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
 

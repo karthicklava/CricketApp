@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/auth/auth_notifier.dart';
 import '../../core/auth/auth_state.dart';
 import '../../core/config/feature_flags.dart';
 import '../../core/theme.dart';
+import '../../core/utils/match_datetime_formatter.dart';
 import '../common/widgets/brand_logo.dart';
 import '../common/widgets/cricket_badge_widget.dart';
 import '../common/widgets/sports_ui.dart';
@@ -12,6 +15,23 @@ import 'profile_notifier.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
+
+  static const _supportEmail = 'hello.vi2ai@gmail.com';
+
+  Future<void> _contactSupport(BuildContext context) async {
+    final uri = Uri(scheme: 'mailto', path: _supportEmail);
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // Copy the address if this device has no available mail handler.
+    }
+
+    await Clipboard.setData(const ClipboardData(text: _supportEmail));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Support email copied')),
+    );
+  }
 
   Color _parseColor(String hex) {
     try {
@@ -263,7 +283,7 @@ class ProfileScreen extends ConsumerWidget {
           ],
         ),
         content: const Text(
-          'Signing out clears TurfScore data from this device. Sync any unsynced matches and teams before continuing.',
+          'Sign out of your TurfScore account on this device?',
         ),
         actions: [
           TextButton(
@@ -277,8 +297,18 @@ class ProfileScreen extends ConsumerWidget {
             ),
             onPressed: () async {
               Navigator.pop(ctx);
-              await ref.read(authNotifierProvider.notifier).signOut();
-              if (context.mounted) context.go('/welcome');
+              final signedOut = await ref.read(authNotifierProvider.notifier).signOut();
+              if (!context.mounted) return;
+              if (signedOut) {
+                context.go('/welcome');
+              } else {
+                final message = ref.read(authNotifierProvider).errorMessage;
+                if (message != null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(message)),
+                  );
+                }
+              }
             },
             child: const Text('Sign Out'),
           ),
@@ -296,6 +326,7 @@ class ProfileScreen extends ConsumerWidget {
 
     final isGuest = authState.mode == AuthMode.guest;
     final isAuthenticated = authState.mode == AuthMode.authenticated;
+    final joinedAt = isAuthenticated ? authState.user?.createdAt : null;
     final displayName = isAuthenticated && authState.user?.displayName != null
         ? authState.user!.displayName!
         : (isGuest ? 'Guest Player' : profile.userName);
@@ -352,6 +383,14 @@ class ProfileScreen extends ConsumerWidget {
                         style: typography.bodySmall
                             ?.copyWith(color: AppColors.heroLabel),
                       ),
+                      if (joinedAt != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Member since ${MatchDateTimeFormatter.date(joinedAt.toLocal())}',
+                          style: typography.bodySmall
+                              ?.copyWith(color: AppColors.heroLabel),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -482,6 +521,22 @@ class ProfileScreen extends ConsumerWidget {
             ),
           ),
 
+          const SizedBox(height: 20),
+          Text(
+            'Support',
+            style: typography.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          AppCard(
+            padding: EdgeInsets.zero,
+            elevated: false,
+            child: _profileOption(
+              Icons.mail_outline_rounded,
+              'Contact support',
+              _supportEmail,
+              () => _contactSupport(context),
+            ),
+          ),
           if (isAuthenticated) ...[
             const SizedBox(height: 20),
             OutlinedButton.icon(

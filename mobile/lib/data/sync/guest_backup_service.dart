@@ -1,26 +1,52 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import '../../core/utils/phone_number_util.dart';
 import '../../core/services/supabase_service.dart';
 import '../../main.dart';
+import '../../core/auth/auth_notifier.dart';
+import '../local/scoring_store_scope.dart';
 import '../local/database.dart';
 import '../cloud/models/cloud_profile.dart';
 import '../cloud/repositories/cloud_profile_repository.dart';
 import 'guest_backup_repository.dart';
 import 'sync_manager.dart';
+import 'sync_queue_repository.dart';
 
 final syncManagerProvider = Provider<SyncManager>((ref) {
   final db = ref.watch(databaseProvider);
-  return SyncManager(db);
+  final stores = ref.watch(scoringStoreScopeProvider);
+  final owner = stores != null
+      ? ref.watch(authNotifierProvider.select(
+          (state) => state.isAuthenticated ? state.user?.id ?? '' : '',
+        ))
+      : null;
+  final manager = SyncManager(db, null, 'http://localhost:3000/api/v1', owner);
+  if (stores != null && owner != null && owner.isNotEmpty) {
+    ref.onDispose(stores.registerAccountSync(
+      owner,
+      pause: manager.pauseAndDrain,
+      resume: manager.resume,
+    ));
+  }
+  ref.onDispose(manager.dispose);
+  return manager;
 });
 
 final guestBackupServiceProvider = Provider<GuestBackupService>((ref) {
   final db = ref.watch(databaseProvider);
   final syncManager = ref.watch(syncManagerProvider);
-  return GuestBackupService(db, syncManager);
+  final stores = ref.watch(scoringStoreScopeProvider);
+  if (stores == null) return GuestBackupService(db, syncManager);
+  final owner = ref.watch(sharedPrefsProvider).getString(stores.guestBackupOwnerKey);
+  final uid = ref.watch(authNotifierProvider.select((state) => state.user?.id));
+  final source = owner != null && owner == uid
+      ? stores.databaseFor(ScoringStoreScope.guest)
+      : db;
+  return GuestBackupService(source, syncManager, null, db);
 });
 
 class DiscoveredGuestData {
@@ -53,6 +79,7 @@ class DiscoveredGuestData {
 
 class GuestBackupService {
   final AppDatabase _db;
+  final AppDatabase? backupQueue;
   final SyncManager _syncManager;
   final GuestBackupRepository _repository;
 
@@ -60,6 +87,7 @@ class GuestBackupService {
     this._db,
     this._syncManager, [
     GuestBackupRepository? repository,
+    this.backupQueue,
   ]) : _repository = repository ?? GuestBackupRepository();
 
   GuestBackupRepository get repository => _repository;
@@ -78,6 +106,15 @@ class GuestBackupService {
   }
 
   /// Generates a deterministic cloud innings UUID from the cloud match UUID and innings number
+  static String _cloudDeliveryId(String matchId, String eventId) =>
+      eventId.startsWith('demo_') || RegExp(r'^\d+$').hasMatch(eventId)
+          ? const Uuid().v5(Uuid.NAMESPACE_URL, '${matchId}_del_$eventId')
+          : eventId;
+
+  static String cloudMatchUuidFor(String matchId) => matchId.startsWith('draft_')
+      ? const Uuid().v5(Uuid.NAMESPACE_URL, 'match_$matchId')
+      : matchId;
+
   static String cloudInningsUuidFor(String matchUuid, int inningsNumber) {
     return const Uuid().v5(Uuid.NAMESPACE_URL, '${matchUuid}_inn_$inningsNumber');
   }
@@ -178,7 +215,7 @@ class GuestBackupService {
     final deliveries = <DeliveriesTableData>[];
     for (final m in matches) {
       final dels = await _db.getDeliveriesForMatch(m.id);
-      deliveries.addAll(dels);
+      deliveries.addAll(dels.where((delivery) => !delivery.isReversed));
     }
 
     return DiscoveredGuestData(
@@ -202,16 +239,60 @@ class GuestBackupService {
     String? resolvedProfileId,
   }) async {
     final discovered = await discoverLocalGuestData();
-    if (discovered.totalCount == 0) return true;
+    if (discovered.totalCount == 0 &&
+        (backupQueue == null || (await _db.getDraftDeletionMarkers()).isEmpty)) {
+      return true;
+    }
+
+    final profileId =
+        resolvedProfileId ?? await SupabaseService.resolveCurrentProfileId();
+    if (profileId == null || profileId.isEmpty) return false;
 
     _repository.startBackup(firebaseUid, discovered.totalCount);
     _syncManager.engine.resetNextRetryTimestamps();
 
     final normalizedAuthPhone = PhoneNumberUtil.normalizeOptional(verifiedUserPhone);
-    final profileId = resolvedProfileId ?? await SupabaseService.resolveCurrentProfileId() ?? const Uuid().v4();
+
+    final operations = <SyncQueueTableCompanion>[];
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var incomplete = false;
+
+    void enqueue({
+      required String entityType,
+      required String entityId,
+      required String operation,
+      required String matchId,
+      required String payloadJson,
+      String? dependencyEntityType,
+      String? dependencyEntityId,
+    }) {
+      if (backupQueue == null) {
+        _syncManager.enqueueOperation(
+          entityType: entityType, entityId: entityId, operation: operation,
+          matchId: matchId, payloadJson: payloadJson,
+          dependencyEntityType: dependencyEntityType,
+          dependencyEntityId: dependencyEntityId,
+        );
+        return;
+      }
+      final payload = jsonDecode(payloadJson) as Map<String, dynamic>;
+      payload['_guest_backup'] = true;
+      operations.add(SyncQueueTableCompanion.insert(
+        entityType: Value(entityType),
+        entityId: Value(entityId),
+        operation: Value(operation),
+        matchId: Value(matchId),
+        payloadJson: Value(jsonEncode(payload)),
+        priority: Value(entityType == 'match_end' ? 9 : QueueCoalescer.getPriority(entityType)),
+        dependencyEntityType: Value(dependencyEntityType),
+        dependencyEntityId: Value(dependencyEntityId),
+        createdAt: Value(now),
+        updatedAt: Value(now),
+      ));
+    }
 
     // 1. Profile (Priority 1)
-    _syncManager.enqueueOperation(
+    enqueue(
       entityType: 'profile',
       entityId: profileId,
       operation: 'create',
@@ -226,13 +307,7 @@ class GuestBackupService {
     // 2. Players (Priority 2)
     for (final p in discovered.players) {
       final playerPhone = PhoneNumberUtil.normalizeOptional(p.phone);
-      final isExactPhoneMatch = normalizedAuthPhone != null &&
-          playerPhone != null &&
-          normalizedAuthPhone.isNotEmpty &&
-          playerPhone.isNotEmpty &&
-          playerPhone == normalizedAuthPhone;
-
-      _syncManager.enqueueOperation(
+      enqueue(
         entityType: 'player',
         entityId: p.id,
         operation: 'create',
@@ -246,13 +321,12 @@ class GuestBackupService {
           'bowling_style': p.bowlingStyle,
           'jersey_number': p.jerseyNumber,
           'created_by_profile_id': profileId,
-          'claimed_by_profile_id': isExactPhoneMatch ? profileId : null,
         }),
       );
     }
 
     for (final t in discovered.teams) {
-      _syncManager.enqueueOperation(
+      enqueue(
         entityType: 'team',
         entityId: t.id,
         operation: 'create',
@@ -278,7 +352,7 @@ class GuestBackupService {
       final isCaptain = (player?.isCaptain ?? false) ||
           (team?.defaultCaptainId != null && team!.defaultCaptainId == tm.playerId);
 
-      _syncManager.enqueueOperation(
+      enqueue(
         entityType: 'team_player',
         entityId: '${tm.teamId}_${tm.playerId}',
         operation: 'create',
@@ -297,9 +371,7 @@ class GuestBackupService {
 
     // 5. Matches (Priority 5)
     for (final m in discovered.matches) {
-      final matchUuid = m.id.startsWith('draft_')
-          ? const Uuid().v5(Uuid.NAMESPACE_URL, 'match_${m.id}')
-          : m.id;
+      final matchUuid = cloudMatchUuidFor(m.id);
 
       MatchState? parsedState;
       if (m.stateJson != null && m.stateJson!.isNotEmpty) {
@@ -343,7 +415,57 @@ class GuestBackupService {
       final endReasonText = parsedState?.endReasonText ?? m.endReasonText;
       final endNote = parsedState?.endNote ?? m.endNote;
 
-      _syncManager.enqueueOperation(
+      final terminal = const {'completed', 'abandoned', 'noResult', 'cancelled'}
+          .contains(m.status);
+      final matchLedger = discovered.deliveries
+          .where((delivery) => delivery.matchId == m.id)
+          .toList()
+        ..sort((a, b) {
+          final order = a.eventSequence.compareTo(b.eventSequence);
+          return order != 0 ? order : a.eventId.compareTo(b.eventId);
+        });
+      final ledgerIds = matchLedger
+          .map((delivery) => _cloudDeliveryId(matchUuid, delivery.eventId))
+          .toList();
+      if (terminal) {
+        final snapshotLedger = parsedState?.events
+            .where((event) => !event.isReversed)
+            .map((event) => _cloudDeliveryId(matchUuid, event.eventId))
+            .toSet();
+        final validLedger = matchLedger.every((delivery) =>
+                parseInningsNumber(delivery.inningsId, m.id) != null) &&
+            (snapshotLedger == null ||
+                (snapshotLedger.length == ledgerIds.length &&
+                    snapshotLedger.containsAll(ledgerIds)));
+        if (endedAt == null || !validLedger) {
+          incomplete = true;
+        } else {
+          enqueue(
+            entityType: 'match_end',
+            entityId: 'guest_end_$matchUuid',
+            operation: 'create',
+            matchId: matchUuid,
+            dependencyEntityType: 'match',
+            dependencyEntityId: m.id,
+            payloadJson: jsonEncode({
+              'match_id': matchUuid,
+              'status': m.status,
+              'ended_at': endedAt,
+              'ended_manually': endedManually || m.status != 'completed',
+              'end_reason_code': endReasonCode,
+              'end_reason_text': endReasonText,
+              'end_note': endNote,
+              'winner_team_id': winnerTeamId,
+              'loser_team_id': loserTeamId,
+              'result_type': resultType,
+              'result_text': resultText,
+              'delivery_ids': ledgerIds,
+            }),
+          );
+        }
+      }
+
+      enqueue(
         entityType: 'match',
         entityId: m.id,
         operation: 'create',
@@ -360,28 +482,18 @@ class GuestBackupService {
           'max_overs_per_bowler': m.maxOversPerBowler,
           'allow_consecutive_overs': m.allowConsecutiveOvers,
           'venue_name': m.venueName ?? '',
-          'match_date': matchDate,
-          'status': m.status,
+          if (matchDate != null) 'created_at': matchDate,
+          'status': terminal ? 'live' : m.status,
           'created_by_profile_id': profileId,
           'toss_calling_team_id': _normalizeUuid(m.tossCallingTeamId),
           'toss_winner_team_id': _normalizeUuid(m.tossWinnerTeamId),
           'toss_decision': m.tossDecision,
           'toss_call': m.tossCall,
           'coin_result': m.coinResult,
-          'batting_first_team_id': _normalizeUuid(battingFirstTeamId),
           'team_a_captain_id': _normalizeUuid(m.teamACaptainId),
           'team_b_captain_id': _normalizeUuid(m.teamBCaptainId),
           'team_a_wicketkeeper_id': _normalizeUuid(m.teamAWicketkeeperId),
           'team_b_wicketkeeper_id': _normalizeUuid(m.teamBWicketkeeperId),
-          'winner_team_id': winnerTeamId,
-          'loser_team_id': loserTeamId,
-          'result_type': resultType,
-          'result_text': resultText,
-          'ended_manually': endedManually,
-          'end_reason_code': endReasonCode,
-          'end_reason_text': endReasonText,
-          'end_note': endNote,
-          'ended_at': endedAt,
         }),
       );
 
@@ -440,7 +552,7 @@ class GuestBackupService {
             ? 'completed'
             : 'in_progress';
 
-        _syncManager.enqueueOperation(
+        enqueue(
           entityType: 'innings',
           entityId: innId,
           operation: 'create',
@@ -465,9 +577,7 @@ class GuestBackupService {
 
     // 7. Match Players (Priority 7)
     for (final sm in discovered.matchSquadMembers) {
-      final parentMatchUuid = sm.matchId.startsWith('draft_')
-          ? const Uuid().v5(Uuid.NAMESPACE_URL, 'match_${sm.matchId}')
-          : sm.matchId;
+      final parentMatchUuid = cloudMatchUuidFor(sm.matchId);
 
       final parentMatch = discovered.matches.where((m) => m.id == sm.matchId).firstOrNull;
       final isCaptain = parentMatch != null &&
@@ -475,7 +585,7 @@ class GuestBackupService {
       final isWicketKeeper = parentMatch != null &&
           (sm.playerId == parentMatch.teamAWicketkeeperId || sm.playerId == parentMatch.teamBWicketkeeperId);
 
-      _syncManager.enqueueOperation(
+      enqueue(
         entityType: 'match_player',
         entityId: '${sm.matchId}_${sm.playerId}',
         operation: 'create',
@@ -494,12 +604,8 @@ class GuestBackupService {
     }
 
     for (final d in discovered.deliveries) {
-      final parentMatchUuid = d.matchId.startsWith('draft_')
-          ? const Uuid().v5(Uuid.NAMESPACE_URL, 'match_${d.matchId}')
-          : d.matchId;
-      final delId = (d.eventId.startsWith('demo_') || RegExp(r'^\d+$').hasMatch(d.eventId))
-          ? const Uuid().v5(Uuid.NAMESPACE_URL, '${parentMatchUuid}_del_${d.eventId}')
-          : d.eventId;
+      final parentMatchUuid = cloudMatchUuidFor(d.matchId);
+      final delId = _cloudDeliveryId(parentMatchUuid, d.eventId);
 
       final inningsNumber = parseInningsNumber(d.inningsId, d.matchId);
       if (inningsNumber == null) {
@@ -543,7 +649,7 @@ class GuestBackupService {
         debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=fielder_id reason="Invalid UUID: $fielderId"');
       }
 
-      _syncManager.enqueueOperation(
+      enqueue(
         entityType: 'delivery',
         entityId: delId,
         operation: 'create',
@@ -580,7 +686,25 @@ class GuestBackupService {
       );
     }
 
+    if (backupQueue != null) {
+      for (final tombstone in await _db.getDraftDeletionMarkers()) {
+        final cloudId = cloudMatchUuidFor(tombstone.matchId);
+        enqueue(
+          entityType: 'match',
+          entityId: cloudId,
+          operation: 'delete',
+          matchId: cloudId,
+          payloadJson: tombstone.payloadJson,
+        );
+      }
+    }
+
+    final queue = backupQueue;
+    final queuedIds = queue == null
+        ? <int>[]
+        : await queue.stageGuestBackupOperations(operations);
     await _syncManager.triggerSync(reason: 'guest_backup_enqueued');
-    return true;
+    if (queue == null) return true;
+    return !incomplete && await queue.areSyncOperationsComplete(queuedIds);
   }
 }

@@ -1,9 +1,52 @@
 import { timingSafeEqual } from "node:crypto";
-import { JWT } from "npm:google-auth-library@9.15.1";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const encoder = new TextEncoder();
+
+const tokenEndpoint = "https://oauth2.googleapis.com/token";
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+async function fcmAccessToken(email: string, pem: string): Promise<string> {
+  const keyBytes = Uint8Array.from(
+    atob(pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "")),
+    (char) => char.charCodeAt(0),
+  );
+  const key = await crypto.subtle.importKey(
+    "pkcs8", keyBytes, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64url(encoder.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claims = base64url(encoder.encode(JSON.stringify({
+    iss: email,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: tokenEndpoint,
+    iat: now,
+    exp: now + 3600,
+  })));
+  const unsigned = `${header}.${claims}`;
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, encoder.encode(unsigned));
+  const response = await fetch(tokenEndpoint, {
+    method: "POST",
+    signal: AbortSignal.timeout(10_000),
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: `${unsigned}.${base64url(new Uint8Array(signature))}`,
+    }),
+  });
+  if (!response.ok) {
+    console.error("Google OAuth rejected the FCM credential", { status: response.status });
+    throw new Error("FCM OAuth exchange failed");
+  }
+  const result = await response.json();
+  if (typeof result.access_token !== "string" || !result.access_token) {
+    throw new Error("FCM access token unavailable");
+  }
+  return result.access_token;
+}
 
 Deno.serve(async (request) => {
   if (request.method !== "POST") {
@@ -62,13 +105,13 @@ Deno.serve(async (request) => {
     if (!projectId || !email || !key) {
       return Response.json({ error: "FCM sender is not configured" }, { status: 503 });
     }
-    const auth = new JWT({
-      email,
-      key,
-      scopes: ["https://www.googleapis.com/auth/firebase.messaging"],
-    });
-    const { token } = await auth.getAccessToken();
-    if (!token) throw new Error("FCM access token unavailable");
+    let token: string;
+    try {
+      token = await fcmAccessToken(email, key);
+    } catch {
+      console.error("FCM OAuth credential exchange failed");
+      return Response.json({ error: "FCM OAuth credential exchange failed" }, { status: 502 });
+    }
 
     const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`;
     const data = {

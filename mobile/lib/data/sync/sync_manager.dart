@@ -1,3 +1,4 @@
+import 'guest_backup_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -18,6 +19,14 @@ class SyncManager {
   final Dio? _dio;
   final String serverBaseUrl;
   final CloudSyncEngine _engine;
+  final String? _storeOwnerUid;
+  bool _paused = false;
+  bool _disposed = false;
+
+  bool _maySyncAs(String? uid) =>
+      !_paused && !_disposed &&
+      (_storeOwnerUid == null ||
+          (_storeOwnerUid != '' && _storeOwnerUid == uid));
 
   StreamSubscription? _connectivitySub;
   ConnectivityResult _networkStatus = ConnectivityResult.wifi;
@@ -26,6 +35,7 @@ class SyncManager {
     this._db, [
     this._dio,
     this.serverBaseUrl = 'http://localhost:3000/api/v1',
+    this._storeOwnerUid,
   ]) : _engine = CloudSyncEngine() {
     _engine.onRetryWakeup = ({required String reason}) => triggerSync(reason: reason);
     _initConnectivityListener();
@@ -93,6 +103,7 @@ class SyncManager {
     if (_engine.isSyncing) return;
     List<SyncQueueTableData> rows;
     try {
+      if (_storeOwnerUid != null) await _db.repairLegacyGuestMatchBackupPayloads();
       rows = await _db.getSyncQueueItemsForRecovery();
     } catch (error) {
       // A disposed database during application/test teardown is not a sync
@@ -135,7 +146,7 @@ class SyncManager {
           payloadJson: item.payloadJson,
           status: item.status,
           attempts: item.attempts,
-          nextRetryAt: item.nextRetryAt,
+          nextRetryAt: item.isPermanentFailure ? null : item.nextRetryAt,
           lastAttemptAt: item.lastAttemptAt,
           error: item.lastError,
         );
@@ -152,6 +163,7 @@ class SyncManager {
   /// Serializes hydration, sending and persistence. A trigger during a pass
   /// schedules another read of SQLite after that pass has persisted.
   Future<void> triggerSync({String reason = 'manual'}) {
+    if (_paused || _disposed || _storeOwnerUid == '') return Future.value();
     _nextSyncReason = reason;
     return _activeSync ??= Future<void>.microtask(() async {
       try {
@@ -167,6 +179,14 @@ class SyncManager {
   }
 
   Future<void> _runSync(String reason) async {
+    if (_paused || _disposed) return;
+    if (_storeOwnerUid != null) {
+      try {
+        if (!_maySyncAs(FirebaseAuth.instance.currentUser?.uid)) return;
+      } catch (_) {
+        return;
+      }
+    }
     await _hydrateDurableQueue();
     final isProcessing = _engine.isSyncing;
     final pendingCount = _engine.queue.where((i) => i.isPending).length;
@@ -195,6 +215,8 @@ queuePending=$pendingCount''');
     try {
       fbUser = FirebaseAuth.instance.currentUser;
     } catch (_) {}
+
+    if (!_maySyncAs(fbUser?.uid)) return;
 
     if (!_hasVerifiedAuth && fbUser != null && SupabaseService.isInitialized && SupabaseService.client != null) {
       try {
@@ -226,6 +248,29 @@ queuePending=$pendingCount''');
     if (isOnline && fbUser != null && await _db.recoverLegacyManualMatchEnds() > 0) {
       await _hydrateDurableQueue();
     }
+    if (isOnline && fbUser != null && client != null &&
+        reason == 'account_refresh') {
+      try {
+        final profileId = await SupabaseService.resolveCurrentProfileId();
+        if (profileId != null) {
+          final ownedMatches = await client.from('matches')
+              .select('id')
+              .eq('created_by_profile_id', profileId)
+              .inFilter('status', AppDatabase.activeMatchStatuses.toList())
+              .filter('deleted_at', 'is', null);
+          final activeIds = ownedMatches
+              .map((match) => match['id'] as String)
+              .toSet();
+          if (await _db.recoverNormalMatchCompletions(activeIds) > 0) {
+            await _hydrateDurableQueue();
+          }
+        }
+      } on PostgrestException catch (error) {
+        debugPrint('[TurfScore][SYNC][NORMAL_COMPLETION_RECOVERY] code=${error.code}');
+      } catch (error) {
+        debugPrint('[TurfScore][SYNC][NORMAL_COMPLETION_RECOVERY] errorType=${error.runtimeType}');
+      }
+    }
     await _engine.processQueue(
       isOnline: isOnline,
       reason: reason,
@@ -241,7 +286,7 @@ queuePending=$pendingCount''');
           user = FirebaseAuth.instance.currentUser;
         } catch (_) {}
 
-        if (user == null) {
+        if (user == null || !_maySyncAs(user.uid)) {
           debugPrint('[TurfScore][SYNC][RETURN] reason=no_authenticated_firebase_user');
           return false;
         }
@@ -256,6 +301,14 @@ queuePending=$pendingCount''');
         }
 
         final Map<String, dynamic> payload = jsonDecode(item.payloadJson);
+        final guestBackup = payload.remove('_guest_backup') == true;
+        if (guestBackup && item.entityType == 'match') {
+          final legacyMatchDate = payload.remove('match_date');
+          payload.remove('batting_first_team_id');
+          if (legacyMatchDate != null) {
+            payload.putIfAbsent('created_at', () => legacyMatchDate);
+          }
+        }
 
         // PHASE 13 — PROFILE SPECIAL HANDLING
         if (item.entityType == 'profile') {
@@ -345,11 +398,26 @@ queuePending=$pendingCount''');
           if (claimed == 0) return true;
         }
 
+        // Older builds queued derived awards as deliveries. Awards stay in
+        // the local scorecard and can be derived again from the score ledger.
+        final award = payload['award'];
+        if (item.entityType == 'delivery' &&
+            item.operation == 'create' &&
+            payload['type'] == 'MATCH_AWARD_UPSERTED' &&
+            award is Map &&
+            award['id'] == item.entityId &&
+            !payload.containsKey('id')) {
+          return true;
+        }
+
         // PHASE 10 — VERIFY ACTUAL CLOUD OPERATION
         debugPrint('[TurfScore][E2E_SYNC][START] phase=sync entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} attempt=${item.attempts + 1}');
         debugPrint('[TurfScore][CLOUD][REQUEST] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} payloadKeys=${payload.keys.toList()}');
 
         Future<void> performOperation() async {
+          if (!_maySyncAs(FirebaseAuth.instance.currentUser?.uid)) {
+            throw StateError('Scoring account changed during sync.');
+          }
           if (item.operation == 'delete') {
             if (item.entityType == 'delivery') {
               // The RPC records the delete intent before considering the
@@ -359,12 +427,21 @@ queuePending=$pendingCount''');
                 'p_delivery_id': item.entityId,
                 'p_match_id': item.matchId,
               });
+            } else if (item.entityType == 'match') {
+              await client.rpc('delete_owned_match_draft_rpc', params: {
+                'p_match_id': GuestBackupService.cloudMatchUuidFor(item.entityId),
+                'p_deleted_at': payload['deleted_at'],
+              });
             } else {
               await client.from(tableName).update({
                 'deleted_at': DateTime.now().toIso8601String(),
               }).eq('id', item.entityId);
             }
           } else {
+            if (item.entityType == 'match' &&
+                (await _db.deletedDraftIds([item.entityId, item.matchId])).isNotEmpty) {
+              return;
+            }
             if (item.entityType == 'delivery') {
               final result = await client.rpc('upsert_delivery_event_rpc', params: {
                 'p_delivery': payload,
@@ -377,13 +454,26 @@ queuePending=$pendingCount''');
                 );
               }
             } else if (item.entityType == 'match_end') {
-              await client.rpc('end_scoring_match_rpc', params: {
-                'p_end': payload,
-              });
+              if (guestBackup && _engine.queue.any((pending) =>
+                  pending.id != item.id &&
+                  pending.matchId == item.matchId &&
+                  pending.status != 'synced')) {
+                throw const PostgrestException(
+                  code: '40001',
+                  message: 'Guest match records have not synced',
+                );
+              }
+              final rpc = payload['ended_manually'] == false
+                  ? 'complete_scoring_match_rpc'
+                  : 'end_scoring_match_rpc';
+              await client.rpc(rpc, params: {'p_end': payload});
             } else if (item.entityType == 'innings_opening') {
               await client.rpc('save_innings_opening_players_rpc', params: {
                 'p_setup': payload,
               });
+            } else if (guestBackup && item.entityType == 'match') {
+              // A repeated backup must not reopen an already finalized match.
+              await client.from(tableName).upsert(payload, ignoreDuplicates: true);
             } else if (tableName == 'innings' && item.operation == 'create') {
               // Seed new guest innings without overwriting existing cloud totals.
               await client.from(tableName).upsert(payload, ignoreDuplicates: true);
@@ -458,6 +548,14 @@ queuePending=$pendingCount''');
           debugPrint('[TurfScore][E2E_SYNC][RESULT] status=ERROR entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} errorType=${e.runtimeType} errorCode=$code errorMessage="$message" errorDetails="$details" errorHint="$hint"');
           debugPrint('[TurfScore][CLOUD][ERROR] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} code=$code message="$message" details="$details" hint="$hint"');
 
+          // The cloud match already has a terminal state. Preserve this
+          // operation for reconciliation and stop sending the same request.
+          if (item.entityType == 'match_end' &&
+              code == '22000' &&
+              message == 'Match is no longer active') {
+            rethrow;
+          }
+
           // Handle genuine JWT expiration (strictly excluding PostgreSQL 42501 permission denied)
           final isPermissionDenied = errStr.contains('42501') || errStr.contains('permission denied');
           final isJwtExpired = !isPermissionDenied && (errStr.contains('jwt expired') || (errStr.contains('401') && !errStr.contains('42501')));
@@ -511,8 +609,7 @@ queuePending=$pendingCount''');
     debugPrint('''[TurfScore][QUEUE][ADD]
 entityType=$entityType
 entityId=$entityId
-operation=$operation
-payload=$payloadJson''');
+operation=$operation''');
 
     _engine.enqueueOperation(
       entityType: entityType,
@@ -534,7 +631,25 @@ payload=$payloadJson''');
     return 'All changes synced.';
   }
 
+  Future<void> pauseAndDrain() async {
+    _paused = true;
+    _nextSyncReason = null;
+    try {
+      await _activeSync;
+    } catch (_) {
+      // Pending queue rows remain in their account store.
+    }
+  }
+
+  void resume() {
+    if (_disposed) return;
+    _paused = false;
+    triggerSync(reason: 'sign_out_failed');
+  }
+
   void dispose() {
+    _disposed = true;
+    _nextSyncReason = null;
     _connectivitySub?.cancel();
     _engine.dispose();
   }

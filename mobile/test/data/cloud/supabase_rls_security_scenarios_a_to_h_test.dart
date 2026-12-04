@@ -138,7 +138,7 @@ void main() {
       expect(payload['claimed_by_profile_id'], isNull);
     });
 
-    test('TEST F — VALID PLAYER CLAIM: Secure claim succeeds when phone matches exactly', () async {
+    test('TEST F — EXACT PHONE MATCH: Guest upload does not assign a canonical claim', () async {
       const verifiedPhone = '+919876543215';
       const userProfile = 'profile_legit_owner';
 
@@ -158,7 +158,7 @@ void main() {
       final playerItem = syncManager.engine.queue.firstWhere((i) => i.entityType == 'player' && i.entityId == 'player_legit');
       final payload = jsonDecode(playerItem.payloadJson);
 
-      expect(payload['claimed_by_profile_id'], equals(userProfile));
+      expect(payload.containsKey('claimed_by_profile_id'), isFalse);
     });
 
     test('TEST G — INVALID CLAIM: Same name with different phone is NOT claimed or merged', () async {
