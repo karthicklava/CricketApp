@@ -48,6 +48,8 @@ class _FakeAuthService implements AuthService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel(LauncherIconService.channelName);
+  const packageInfoChannel =
+      MethodChannel('dev.fluttercommunity.plus/package_info');
   late SharedPreferences preferences;
   late AuthRepository authRepository;
   final methodCalls = <MethodCall>[];
@@ -68,11 +70,26 @@ void main() {
       if (call.method == 'restoreDefaultIcon') return true;
       return null;
     });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(packageInfoChannel, (call) async {
+      if (call.method == 'getAll') {
+        return {
+          'appName': 'TurfScore',
+          'packageName': 'com.cric.turf_score',
+          'version': '1.0.0',
+          'buildNumber': '1',
+          'buildSignature': '',
+        };
+      }
+      return null;
+    });
   });
 
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(packageInfoChannel, null);
   });
 
   group('Local Compile-Time Feature Flag Unit Tests', () {
@@ -84,8 +101,7 @@ void main() {
       expect(flags.enableLauncherIconPreview, isFalse);
     });
 
-    test(
-        'FeatureFlagsNotifier initializes with default and toggles reactively',
+    test('FeatureFlagsNotifier initializes with default and toggles reactively',
         () {
       final notifier = FeatureFlagsNotifier();
       expect(notifier.state.enableLauncherIconPreview, isFalse);
@@ -140,8 +156,9 @@ void main() {
 
       // Check that Launcher Icon card is NOT present
       expect(find.text('Launcher Icon'), findsNothing);
-      expect(
-          find.text('Put your jersey number on the app icon'), findsNothing);
+      expect(find.text('Put your jersey number on the app icon'), findsNothing);
+      expect(find.text('TurfScore'), findsOneWidget);
+      expect(find.text('Version 1.0.0 (1)'), findsOneWidget);
     });
 
     testWidgets(
@@ -181,7 +198,8 @@ void main() {
           find.text('Put your jersey number on the app icon'), findsOneWidget);
     });
 
-    testWidgets('Guest and Authenticated parity: both access feature when enabled',
+    testWidgets(
+        'Guest and Authenticated parity: both access feature when enabled',
         (tester) async {
       tester.view.physicalSize = const Size(800, 2000);
       tester.view.devicePixelRatio = 1.0;
@@ -255,8 +273,9 @@ void main() {
           GoRoute(
             path: '/profile/launcher-icon',
             redirect: (context, state) {
-              final enabled =
-                  container.read(featureFlagsProvider).enableLauncherIconPreview;
+              final enabled = container
+                  .read(featureFlagsProvider)
+                  .enableLauncherIconPreview;
               if (!enabled) {
                 return '/profile';
               }
@@ -319,8 +338,9 @@ void main() {
           GoRoute(
             path: '/profile/launcher-icon',
             redirect: (context, state) {
-              final enabled =
-                  container.read(featureFlagsProvider).enableLauncherIconPreview;
+              final enabled = container
+                  .read(featureFlagsProvider)
+                  .enableLauncherIconPreview;
               if (!enabled) {
                 return '/profile';
               }

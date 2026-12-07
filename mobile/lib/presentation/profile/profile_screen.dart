@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/auth/account_deletion_client.dart';
 import '../../core/auth/auth_notifier.dart';
@@ -713,6 +714,8 @@ class ProfileScreen extends ConsumerWidget {
               onPressed: () => _showSignOutDialog(context, ref),
             ),
           ],
+          const SizedBox(height: 28),
+          const _VersionWatermark(),
         ],
       ),
     );
@@ -743,6 +746,67 @@ class ProfileScreen extends ConsumerWidget {
       ),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: onTap,
+    );
+  }
+}
+
+class _VersionWatermark extends StatefulWidget {
+  const _VersionWatermark();
+
+  @override
+  State<_VersionWatermark> createState() => _VersionWatermarkState();
+}
+
+class _VersionWatermarkState extends State<_VersionWatermark> {
+  late final Future<PackageInfo?> _packageInfo = _loadPackageInfo();
+
+  Future<PackageInfo?> _loadPackageInfo() async {
+    try {
+      return await PackageInfo.fromPlatform();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<PackageInfo?>(
+      future: _packageInfo,
+      builder: (context, snapshot) {
+        final packageInfo = snapshot.data;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            children: [
+              ColorFiltered(
+                colorFilter: ColorFilter.mode(
+                  AppColors.textSecondary.withOpacity(0.28),
+                  BlendMode.srcIn,
+                ),
+                child: const BrandLogo(size: 54),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'TurfScore',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: AppColors.textSecondary.withOpacity(0.55),
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                    ),
+              ),
+              if (packageInfo != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'Version ${packageInfo.version} (${packageInfo.buildNumber})',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AppColors.textSecondary.withOpacity(0.55),
+                      ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
