@@ -21,6 +21,7 @@ class _MyStatisticsScreenState extends ConsumerState<MyStatisticsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   bool _useInitialStats = true;
+  bool _isRefreshing = false;
 
   @override
   void initState() {
@@ -35,13 +36,26 @@ class _MyStatisticsScreenState extends ConsumerState<MyStatisticsScreen>
   }
 
   Future<void> _refreshStats() async {
-    if (_useInitialStats && widget.stats?.isNotEmpty == true) {
-      setState(() => _useInitialStats = false);
-    }
+    if (_isRefreshing) return;
+    setState(() {
+      _isRefreshing = true;
+      _useInitialStats = false;
+    });
     try {
+      final cloudResult = await refreshAuthenticatedCloudData(
+        ProviderScope.containerOf(ref.context, listen: false),
+      );
+      if (cloudResult != null && !cloudResult.isSuccess && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Could not refresh cloud match history.')),
+        );
+      }
       await ref.refresh(playerCareerStatsProvider.future);
     } catch (_) {
       // The provider renders the retry state.
+    } finally {
+      if (mounted) setState(() => _isRefreshing = false);
     }
   }
 
@@ -61,7 +75,7 @@ class _MyStatisticsScreenState extends ConsumerState<MyStatisticsScreen>
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Refresh Stats',
-            onPressed: state.isLoading ? null : _refreshStats,
+            onPressed: _isRefreshing ? null : _refreshStats,
           ),
           const SizedBox(width: 8),
         ],

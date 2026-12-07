@@ -62,14 +62,14 @@ class MatchDestinationResolver {
     }
   }
 
-  static String actionLabel(String status) {
+  static String actionLabel(String status, {bool readOnlyLive = false}) {
     switch (resolveStatus(status)) {
       case MatchDestination.setup:
         return 'Continue Setup';
       case MatchDestination.liveScoring:
-        return 'Resume Scoring';
+        return readOnlyLive ? 'View live score' : 'Resume Scoring';
       case MatchDestination.inningsBreak:
-        return 'Continue Match';
+        return readOnlyLive ? 'View live score' : 'Continue Match';
       case MatchDestination.completedScorecard:
       case MatchDestination.archivedScorecard:
         return 'View Scorecard';
@@ -79,13 +79,16 @@ class MatchDestinationResolver {
   static String routeFor({
     required String matchId,
     required String status,
+    bool readOnlyLive = false,
   }) {
     switch (resolveStatus(status)) {
       case MatchDestination.setup:
         return '/matches/create?draftId=$matchId';
       case MatchDestination.liveScoring:
       case MatchDestination.inningsBreak:
-        return '/matches/$matchId/scoring';
+        return readOnlyLive
+            ? '/matches/$matchId/live-scorecard'
+            : '/matches/$matchId/scoring';
       case MatchDestination.completedScorecard:
       case MatchDestination.archivedScorecard:
         return '/matches/history/$matchId';

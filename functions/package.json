@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
+    "test": "node --test account-deletion.test.js account-deletion-http.test.js",
     "deploy": "firebase deploy --only functions:assignSupabaseRoleOnCreate --project turfscore-d4c04"
   },
   "engines": {

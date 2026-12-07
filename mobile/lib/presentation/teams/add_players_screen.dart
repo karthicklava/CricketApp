@@ -7,6 +7,7 @@ import '../../data/local/database.dart';
 import '../../core/theme.dart';
 import '../common/widgets/sports_ui.dart';
 import '../../core/utils/phone_number_util.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'package:uuid/uuid.dart';
 import '../../main.dart';
@@ -43,6 +44,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
   String _bowlingStyle = 'notSet';
   bool _isCaptain = false;
   bool _isWicketKeeper = false;
+  String _identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown;
 
   String? _editingPlayerId;
 
@@ -59,6 +61,11 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     _removedPlayers = await repo.getRemovedTeamPlayers(widget.teamId);
     if (mounted) setState(() => _isLoading = false);
   }
+
+  String _displayPlayerName(PlayersTableData player) =>
+      PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
+          ? player.name
+          : 'Private Player';
 
   @override
   void dispose() {
@@ -77,12 +84,14 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     _bowlingStyle = 'notSet';
     _isCaptain = false;
     _isWicketKeeper = false;
+    _identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown;
     _editingPlayerId = null;
   }
 
   Future<void> _savePlayer() async {
-    final name = _nameController.text.trim();
-    if (name.isEmpty) {
+    final isAdult = PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy);
+    final name = isAdult ? _nameController.text.trim() : '';
+    if (isAdult && name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Player name is required')),
       );
@@ -137,6 +146,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
         bowlingStyle: finalBowlingStyle,
         jerseyNumber: _jerseyController.text.trim(),
         phone: _phoneController.text.trim(),
+        identityPrivacy: _identityPrivacy,
         isCaptain: _isCaptain,
         isWicketKeeper: _isWicketKeeper,
       );
@@ -149,6 +159,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
         bowlingStyle: finalBowlingStyle,
         jerseyNumber: _jerseyController.text.trim(),
         phone: _phoneController.text.trim(),
+        identityPrivacy: _identityPrivacy,
         isCaptain: _isCaptain,
         isWicketKeeper: _isWicketKeeper,
       );
@@ -196,9 +207,18 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
   void _editPlayer(PlayersTableData player) {
     setState(() {
       _editingPlayerId = player.id;
-      _nameController.text = player.name;
-      _jerseyController.text = player.jerseyNumber ?? '';
-      _phoneController.text = player.phone ?? '';
+      _identityPrivacy =
+          PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
+              ? PlayerIdentityPrivacy.adult
+              : PlayerIdentityPrivacy.youthOrUnknown;
+      _nameController.text =
+          _identityPrivacy == PlayerIdentityPrivacy.adult ? player.name : '';
+      _jerseyController.text = _identityPrivacy == PlayerIdentityPrivacy.adult
+          ? player.jerseyNumber ?? ''
+          : '';
+      _phoneController.text = _identityPrivacy == PlayerIdentityPrivacy.adult
+          ? player.phone ?? ''
+          : '';
       _selectedRole = player.role;
       _battingStyle =
           BattingStyle.values.any((e) => e.name == player.battingStyle)
@@ -217,7 +237,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Remove ${player.name} from ${_team?.name ?? 'team'}?'),
+        title: Text(
+            'Remove ${_displayPlayerName(player)} from ${_team?.name ?? 'team'}?'),
         content: const Text(
           'The player will no longer appear in future match squads. Existing completed match scorecards will not be affected.',
         ),
@@ -241,7 +262,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(
-          '${player.name} was removed from ${_team?.name ?? 'the team'}.',
+          '${_displayPlayerName(player)} was removed from ${_team?.name ?? 'the team'}.',
         ),
       ));
     }
@@ -262,7 +283,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     if (!authState.isAuthenticated) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please sign in to TurfScore to add your personal profile to teams.'),
+          content: Text(
+              'Please sign in to TurfScore to add your personal profile to teams.'),
         ),
       );
       return;
@@ -274,7 +296,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Unable to load your profile. Please check profile setup or login.'),
+            content: Text(
+                'Unable to load your profile. Please check profile setup or login.'),
             backgroundColor: AppColors.wicketRed,
           ),
         );
@@ -323,12 +346,14 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                               CircleAvatar(
                                 radius: 18,
                                 backgroundColor: AppColors.primaryTint,
-                                child: Icon(Icons.person_rounded, color: AppColors.primary, size: 20),
+                                child: Icon(Icons.person_rounded,
+                                    color: AppColors.primary, size: 20),
                               ),
                               SizedBox(width: 10),
                               Text(
                                 'Add Myself',
-                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                    fontSize: 18, fontWeight: FontWeight.bold),
                               ),
                             ],
                           ),
@@ -341,7 +366,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                       const SizedBox(height: 4),
                       Text(
                         'Add your TurfScore profile to ${_team?.name ?? "this team"}.',
-                        style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                        style: const TextStyle(
+                            fontSize: 13, color: AppColors.textSecondary),
                       ),
                       const SizedBox(height: 16),
 
@@ -351,7 +377,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                         color: AppColors.primaryTint,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(16),
-                          side: const BorderSide(color: AppColors.primary, width: 1.5),
+                          side: const BorderSide(
+                              color: AppColors.primary, width: 1.5),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(16),
@@ -377,7 +404,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           myPlayer.name,
@@ -402,7 +430,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                           ),
                                           decoration: BoxDecoration(
                                             color: AppColors.primaryTint,
-                                            borderRadius: BorderRadius.circular(6),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
                                           ),
                                           child: Text(
                                             'Your Canonical Player Identity ✓',
@@ -434,7 +463,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                           ),
                           child: const Row(
                             children: [
-                              Icon(Icons.info_outline, color: Colors.amber, size: 20),
+                              Icon(Icons.info_outline,
+                                  color: Colors.amber, size: 20),
                               SizedBox(width: 8),
                               Expanded(
                                 child: Text(
@@ -466,8 +496,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                 value: addAsCaptain,
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
-                                onChanged: (val) =>
-                                    setModalState(() => addAsCaptain = val ?? false),
+                                onChanged: (val) => setModalState(
+                                    () => addAsCaptain = val ?? false),
                               ),
                             ),
                             Expanded(
@@ -482,8 +512,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                 value: addAsWicketKeeper,
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
-                                onChanged: (val) =>
-                                    setModalState(() => addAsWicketKeeper = val ?? false),
+                                onChanged: (val) => setModalState(
+                                    () => addAsWicketKeeper = val ?? false),
                               ),
                             ),
                           ],
@@ -495,7 +525,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                               : () async {
                                   setModalState(() => isAdding = true);
                                   try {
-                                    final result = await teamRepo.addCurrentUserToTeam(
+                                    final result =
+                                        await teamRepo.addCurrentUserToTeam(
                                       teamId: widget.teamId,
                                       isCaptain: addAsCaptain,
                                       isWicketKeeper: addAsWicketKeeper,
@@ -505,7 +536,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                       await _loadTeamData();
                                       if (mounted) {
                                         Navigator.pop(ctx);
-                                        ScaffoldMessenger.of(context).showSnackBar(
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
                                           SnackBar(
                                             content: Text(
                                               result.alreadyAdded
@@ -518,13 +550,15 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                     } else {
                                       setModalState(() => isAdding = false);
                                       if (mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
                                           SnackBar(
                                             content: Text(
                                               result.errorMessage ??
                                                   'Failed to add yourself to team.',
                                             ),
-                                            backgroundColor: AppColors.wicketRed,
+                                            backgroundColor:
+                                                AppColors.wicketRed,
                                           ),
                                         );
                                       }
@@ -532,7 +566,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                   } catch (e) {
                                     setModalState(() => isAdding = false);
                                     if (mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
                                         SnackBar(
                                           content: Text('Error: $e'),
                                           backgroundColor: AppColors.wicketRed,
@@ -603,6 +638,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     String? searchError;
     bool addAsCaptain = false;
     bool addAsWicketKeeper = false;
+    bool adultPermissionConfirmed = false;
 
     showModalBottomSheet(
       context: context,
@@ -618,7 +654,9 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
             final alreadyInSquad = searchResult != null &&
                 _players.any((p) => p.id == searchResult!['player_id']);
 
-            final canSearch = phoneSearchController.text.trim().length >= 10 && !isSearching;
+            final canSearch = adultPermissionConfirmed &&
+                phoneSearchController.text.trim().length >= 10 &&
+                !isSearching;
 
             return SafeArea(
               child: Padding(
@@ -642,12 +680,14 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                               CircleAvatar(
                                 radius: 18,
                                 backgroundColor: AppColors.primaryTint,
-                                child: Icon(Icons.person_search_rounded, color: AppColors.primary, size: 20),
+                                child: Icon(Icons.person_search_rounded,
+                                    color: AppColors.primary, size: 20),
                               ),
                               SizedBox(width: 10),
                               Text(
                                 'Add from TurfScore',
-                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                    fontSize: 18, fontWeight: FontWeight.bold),
                               ),
                             ],
                           ),
@@ -659,8 +699,20 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        'Add an existing TurfScore player using their registered phone number.',
-                        style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                        'Search only with an adult player’s permission. Never enter a child’s phone number.',
+                        style: TextStyle(
+                            fontSize: 13, color: AppColors.textSecondary),
+                      ),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: adultPermissionConfirmed,
+                        title: const Text(
+                            'This is an adult player and I have permission to look them up.'),
+                        onChanged: (value) => setModalState(() {
+                          adultPermissionConfirmed = value ?? false;
+                          searchResult = null;
+                          searchError = null;
+                        }),
                       ),
                       const SizedBox(height: 16),
 
@@ -675,9 +727,12 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                 labelText: 'Phone Number',
                                 hintText: '98765 43210',
                                 prefixText: '+91 ',
-                                prefixStyle: TextStyle(fontWeight: FontWeight.bold, color: Colors.black87),
+                                prefixStyle: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.black87),
                                 border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.all(Radius.circular(12)),
+                                  borderRadius:
+                                      BorderRadius.all(Radius.circular(12)),
                                 ),
                                 prefixIcon: Icon(Icons.phone_outlined),
                               ),
@@ -689,7 +744,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 18, vertical: 16),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -697,11 +753,15 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                             onPressed: !canSearch
                                 ? null
                                 : () async {
-                                    final rawPhone = phoneSearchController.text.trim();
-                                    final normalized = PhoneNumberUtil.normalize(rawPhone);
-                                    if (normalized.isEmpty || normalized.length < 10) {
+                                    final rawPhone =
+                                        phoneSearchController.text.trim();
+                                    final normalized =
+                                        PhoneNumberUtil.normalize(rawPhone);
+                                    if (normalized.isEmpty ||
+                                        normalized.length < 10) {
                                       setModalState(() {
-                                        searchError = 'Enter a valid 10-digit phone number.';
+                                        searchError =
+                                            'Enter a valid 10-digit phone number.';
                                         searchResult = null;
                                       });
                                       return;
@@ -714,48 +774,11 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                     });
 
                                     try {
-                                      final cloudPlayerRepo = CloudPlayerRepository();
-                                      Map<String, dynamic>? res = await cloudPlayerRepo.findRegisteredPlayerByPhone(normalized);
-
-                                      // Fallback: Check if searching for currently authenticated user's canonical player
-                                      if (res == null) {
-                                        final teamRepo = ref.read(teamRepositoryProvider);
-                                        final canonicalPlayer = await teamRepo.getCurrentUserCanonicalPlayer();
-                                        if (canonicalPlayer != null &&
-                                            canonicalPlayer.phone != null &&
-                                            PhoneNumberUtil.areEqual(canonicalPlayer.phone!, normalized)) {
-                                          res = {
-                                            'found': true,
-                                            'player_id': canonicalPlayer.id,
-                                            'display_name': canonicalPlayer.name,
-                                            'role': canonicalPlayer.role,
-                                            'batting_style': canonicalPlayer.battingStyle,
-                                            'bowling_style': canonicalPlayer.bowlingStyle,
-                                            'jersey_number': canonicalPlayer.jerseyNumber,
-                                            'phone': canonicalPlayer.phone,
-                                          };
-                                        } else {
-                                          // Fallback: Check local SQLite players
-                                          final db = ref.read(databaseProvider);
-                                          final localPlayers = await db.getAllPlayers();
-                                          final localMatch = localPlayers.cast<PlayersTableData?>().firstWhere(
-                                            (p) => p != null && p.phone != null && PhoneNumberUtil.areEqual(p.phone!, normalized),
-                                            orElse: () => null,
-                                          );
-                                          if (localMatch != null) {
-                                            res = {
-                                              'found': true,
-                                              'player_id': localMatch.id,
-                                              'display_name': localMatch.name,
-                                              'role': localMatch.role,
-                                              'batting_style': localMatch.battingStyle,
-                                              'bowling_style': localMatch.bowlingStyle,
-                                              'jersey_number': localMatch.jerseyNumber,
-                                              'phone': localMatch.phone,
-                                            };
-                                          }
-                                        }
-                                      }
+                                      final cloudPlayerRepo =
+                                          CloudPlayerRepository();
+                                      final res = await cloudPlayerRepo
+                                          .findRegisteredPlayerByPhone(
+                                              normalized);
 
                                       setModalState(() {
                                         isSearching = false;
@@ -764,13 +787,15 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                           addAsCaptain = false;
                                           addAsWicketKeeper = false;
                                         } else {
-                                          searchError = 'Make sure the player is registered with this phone number.';
+                                          searchError =
+                                              'Make sure the player is registered with this phone number.';
                                         }
                                       });
                                     } catch (e) {
                                       setModalState(() {
                                         isSearching = false;
-                                        searchError = 'Unable to search right now. Check your connection and try again.';
+                                        searchError =
+                                            'Unable to search right now. Check your connection and try again.';
                                       });
                                     }
                                   },
@@ -783,7 +808,9 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                       color: Colors.white,
                                     ),
                                   )
-                                : const Text('Find Player', style: TextStyle(fontWeight: FontWeight.bold)),
+                                : const Text('Find Player',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold)),
                           ),
                         ],
                       ),
@@ -803,7 +830,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                             children: [
                               Row(
                                 children: [
-                                  Icon(Icons.info_outline_rounded, color: Colors.amber.shade900, size: 20),
+                                  Icon(Icons.info_outline_rounded,
+                                      color: Colors.amber.shade900, size: 20),
                                   const SizedBox(width: 8),
                                   Text(
                                     'Player not found',
@@ -818,25 +846,30 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                               const SizedBox(height: 6),
                               Text(
                                 searchError!,
-                                style: TextStyle(fontSize: 13, color: Colors.amber.shade900),
+                                style: TextStyle(
+                                    fontSize: 13, color: Colors.amber.shade900),
                               ),
                               const SizedBox(height: 14),
                               Row(
                                 children: [
                                   Expanded(
                                     child: ElevatedButton.icon(
-                                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                                      icon: const Icon(
+                                          Icons.person_add_alt_1_rounded,
+                                          size: 18),
                                       label: const Text('Add as Guest Player'),
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: AppColors.primary,
                                         foregroundColor: Colors.white,
                                         shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(10),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
                                         ),
                                       ),
                                       onPressed: () {
                                         Navigator.pop(ctx);
-                                        _phoneController.text = phoneSearchController.text.trim();
+                                        _phoneController.text =
+                                            phoneSearchController.text.trim();
                                       },
                                     ),
                                   ),
@@ -874,22 +907,30 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                             ),
                             child: Row(
                               children: [
-                                Icon(Icons.check_circle_rounded, color: Colors.blue.shade800),
+                                Icon(Icons.check_circle_rounded,
+                                    color: Colors.blue.shade800),
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        (searchResult!['display_name'] as String?) ??
-                                            (searchResult!['name'] as String?) ??
+                                        (searchResult!['display_name']
+                                                as String?) ??
+                                            (searchResult!['name']
+                                                as String?) ??
                                             'Player',
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 16),
                                       ),
                                       const SizedBox(height: 2),
                                       const Text(
                                         'Already in this team.',
-                                        style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: AppColors.textSecondary),
                                       ),
                                     ],
                                   ),
@@ -903,7 +944,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                             color: AppColors.primaryTint,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(16),
-                              side: const BorderSide(color: AppColors.primary, width: 1.5),
+                              side: const BorderSide(
+                                  color: AppColors.primary, width: 1.5),
                             ),
                             child: Padding(
                               padding: const EdgeInsets.all(16),
@@ -916,8 +958,10 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                         radius: 26,
                                         backgroundColor: AppColors.primary,
                                         child: Text(
-                                          ((searchResult!['display_name'] as String?) ??
-                                                  (searchResult!['name'] as String?) ??
+                                          ((searchResult!['display_name']
+                                                      as String?) ??
+                                                  (searchResult!['name']
+                                                      as String?) ??
                                                   'P')
                                               .trim()
                                               .characters
@@ -933,25 +977,37 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                       const SizedBox(width: 12),
                                       Expanded(
                                         child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              (searchResult!['display_name'] as String?) ??
-                                                  (searchResult!['name'] as String?) ??
+                                              (searchResult!['display_name']
+                                                      as String?) ??
+                                                  (searchResult!['name']
+                                                      as String?) ??
                                                   'Player',
-                                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                              style: const TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.bold),
                                             ),
                                             const SizedBox(height: 2),
                                             Text(
                                               '${_formatRole(searchResult!['role'] as String? ?? 'allRounder')} • ${_formatStyle(searchResult!['batting_style'] as String? ?? 'notSet')}',
-                                              style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                                              style: const TextStyle(
+                                                  fontSize: 13,
+                                                  color:
+                                                      AppColors.textSecondary),
                                             ),
                                             const SizedBox(height: 4),
                                             Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2),
                                               decoration: BoxDecoration(
                                                 color: AppColors.primaryTint,
-                                                borderRadius: BorderRadius.circular(6),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
                                               ),
                                               child: Text(
                                                 'Registered TurfScore Player ✓',
@@ -970,27 +1026,35 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                   const Divider(height: 24),
                                   const Text(
                                     'Team Role',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13),
                                   ),
                                   const SizedBox(height: 4),
                                   Row(
                                     children: [
                                       Expanded(
                                         child: CheckboxListTile(
-                                          title: const Text('Captain [C]', style: TextStyle(fontSize: 13)),
+                                          title: const Text('Captain [C]',
+                                              style: TextStyle(fontSize: 13)),
                                           value: addAsCaptain,
                                           dense: true,
                                           contentPadding: EdgeInsets.zero,
-                                          onChanged: (val) => setModalState(() => addAsCaptain = val ?? false),
+                                          onChanged: (val) => setModalState(
+                                              () =>
+                                                  addAsCaptain = val ?? false),
                                         ),
                                       ),
                                       Expanded(
                                         child: CheckboxListTile(
-                                          title: const Text('Wicketkeeper [WK]', style: TextStyle(fontSize: 13)),
+                                          title: const Text('Wicketkeeper [WK]',
+                                              style: TextStyle(fontSize: 13)),
                                           value: addAsWicketKeeper,
                                           dense: true,
                                           contentPadding: EdgeInsets.zero,
-                                          onChanged: (val) => setModalState(() => addAsWicketKeeper = val ?? false),
+                                          onChanged: (val) => setModalState(
+                                              () => addAsWicketKeeper =
+                                                  val ?? false),
                                         ),
                                       ),
                                     ],
@@ -1006,56 +1070,106 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                                 ? const SizedBox(
                                                     width: 18,
                                                     height: 18,
-                                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                            strokeWidth: 2,
+                                                            color:
+                                                                Colors.white),
                                                   )
-                                                : const Icon(Icons.group_add_rounded),
+                                                : const Icon(
+                                                    Icons.group_add_rounded),
                                             label: Text(
-                                              isAdding ? 'Adding...' : 'Add to Team',
-                                              style: const TextStyle(fontWeight: FontWeight.bold),
+                                              isAdding
+                                                  ? 'Adding...'
+                                                  : 'Add to Team',
+                                              style: const TextStyle(
+                                                  fontWeight: FontWeight.bold),
                                             ),
                                             style: ElevatedButton.styleFrom(
-                                              backgroundColor: AppColors.primary,
+                                              backgroundColor:
+                                                  AppColors.primary,
                                               foregroundColor: Colors.white,
                                               shape: RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.circular(12),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
                                               ),
                                             ),
                                             onPressed: isAdding
                                                 ? null
                                                 : () async {
-                                                    setModalState(() => isAdding = true);
-                                                    final pId = (searchResult!['player_id'] as String?) ?? const Uuid().v4();
-                                                    final pName = (searchResult!['display_name'] as String?) ??
-                                                        (searchResult!['name'] as String?) ??
+                                                    setModalState(
+                                                        () => isAdding = true);
+                                                    final pId = (searchResult![
+                                                                'player_id']
+                                                            as String?) ??
+                                                        const Uuid().v4();
+                                                    final pName = (searchResult![
+                                                                'display_name']
+                                                            as String?) ??
+                                                        (searchResult!['name']
+                                                            as String?) ??
                                                         'Player';
-                                                    final pData = PlayersTableData(
+                                                    final pData =
+                                                        PlayersTableData(
                                                       id: pId,
                                                       name: pName,
-                                                      role: searchResult!['role'] as String? ?? 'allRounder',
-                                                      battingStyle: searchResult!['batting_style'] as String? ?? 'notSet',
-                                                      bowlingStyle: searchResult!['bowling_style'] as String? ?? 'notSet',
-                                                      jerseyNumber: searchResult!['jersey_number'] as String?,
-                                                      phone: phoneSearchController.text.trim(),
+                                                      role:
+                                                          searchResult!['role']
+                                                                  as String? ??
+                                                              'allRounder',
+                                                      battingStyle: searchResult![
+                                                                  'batting_style']
+                                                              as String? ??
+                                                          'notSet',
+                                                      bowlingStyle: searchResult![
+                                                                  'bowling_style']
+                                                              as String? ??
+                                                          'notSet',
+                                                      jerseyNumber: searchResult![
+                                                              'jersey_number']
+                                                          as String?,
+                                                      phone:
+                                                          phoneSearchController
+                                                              .text
+                                                              .trim(),
                                                       isCaptain: addAsCaptain,
-                                                      isWicketKeeper: addAsWicketKeeper,
-                                                      createdAt: DateTime.now().millisecondsSinceEpoch,
+                                                      isWicketKeeper:
+                                                          addAsWicketKeeper,
+                                                      createdAt: DateTime.now()
+                                                          .millisecondsSinceEpoch,
                                                       syncStatus: 'synced',
+                                                      identityPrivacy:
+                                                          PlayerIdentityPrivacy
+                                                              .adult,
                                                     );
 
-                                                    await ref.read(teamRepositoryProvider).linkExistingPlayerToTeam(
+                                                    await ref
+                                                        .read(
+                                                            teamRepositoryProvider)
+                                                        .linkExistingPlayerToTeam(
                                                           teamId: widget.teamId,
                                                           player: pData,
-                                                          isCaptain: addAsCaptain,
-                                                          isWicketKeeper: addAsWicketKeeper,
+                                                          isCaptain:
+                                                              addAsCaptain,
+                                                          isWicketKeeper:
+                                                              addAsWicketKeeper,
+                                                          identityPrivacy:
+                                                              PlayerIdentityPrivacy
+                                                                  .adult,
                                                         );
 
                                                     await _loadTeamData();
                                                     if (mounted) {
                                                       Navigator.pop(ctx);
-                                                      ScaffoldMessenger.of(context).showSnackBar(
+                                                      ScaffoldMessenger.of(
+                                                              context)
+                                                          .showSnackBar(
                                                         SnackBar(
-                                                          content: Text('✓ ${pData.name} has been added to ${_team?.name ?? "the team"}.'),
-                                                          backgroundColor: Colors.green.shade800,
+                                                          content: Text(
+                                                              '✓ ${pData.name} has been added to ${_team?.name ?? "the team"}.'),
+                                                          backgroundColor:
+                                                              Colors.green
+                                                                  .shade800,
                                                         ),
                                                       );
                                                     }
@@ -1066,9 +1180,11 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                                       const SizedBox(width: 10),
                                       OutlinedButton(
                                         style: OutlinedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 16, vertical: 14),
                                           shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(12),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
                                           ),
                                         ),
                                         onPressed: () => Navigator.pop(ctx),
@@ -1186,9 +1302,12 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
               Text(role, style: textTheme.labelMedium),
               const SizedBox(height: 2),
               Text(
-                player?.name ?? (needsAssignment ? 'Needs assignment' : 'Not assigned'),
+                player?.name ??
+                    (needsAssignment ? 'Needs assignment' : 'Not assigned'),
                 style: textTheme.bodyMedium?.copyWith(
-                  color: needsAssignment ? AppColors.accent : AppColors.textSecondary,
+                  color: needsAssignment
+                      ? AppColors.accent
+                      : AppColors.textSecondary,
                 ),
               ),
             ],
@@ -1205,7 +1324,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     }
 
     final captain = _players.where((player) => player.isCaptain).firstOrNull;
-    final wicketkeeper = _players.where((player) => player.isWicketKeeper).firstOrNull;
+    final wicketkeeper =
+        _players.where((player) => player.isWicketKeeper).firstOrNull;
     final playerCount = _players.length;
 
     final showBatting = _selectedRole == 'batter' ||
@@ -1244,8 +1364,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                   Text(
                     _team?.name ?? 'Team',
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                          fontWeight: FontWeight.w700,
+                        ),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -1256,7 +1376,9 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                   _buildSquadRole('Captain', Icons.stars_outlined, captain),
                   const SizedBox(height: 12),
                   _buildSquadRole(
-                    'Wicketkeeper', Icons.sports_cricket_outlined, wicketkeeper,
+                    'Wicketkeeper',
+                    Icons.sports_cricket_outlined,
+                    wicketkeeper,
                   ),
                 ],
               ),
@@ -1284,14 +1406,16 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                 decoration: BoxDecoration(
                   color: const Color(0xFF0F172A),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF334155), width: 1.5),
+                  border:
+                      Border.all(color: const Color(0xFF334155), width: 1.5),
                 ),
                 child: Row(
                   children: [
                     const CircleAvatar(
                       radius: 18,
                       backgroundColor: AppColors.primary,
-                      child: Icon(Icons.person_rounded, color: Colors.white, size: 20),
+                      child: Icon(Icons.person_rounded,
+                          color: Colors.white, size: 20),
                     ),
                     const SizedBox(width: 12),
                     const Expanded(
@@ -1309,12 +1433,14 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                           SizedBox(height: 2),
                           Text(
                             'Add your TurfScore profile to this team',
-                            style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                            style: TextStyle(
+                                fontSize: 12, color: Color(0xFF94A3B8)),
                           ),
                         ],
                       ),
                     ),
-                    const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF94A3B8)),
+                    const Icon(Icons.arrow_forward_ios_rounded,
+                        size: 14, color: Color(0xFF94A3B8)),
                   ],
                 ),
               ),
@@ -1326,23 +1452,23 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
               children: [
                 Expanded(
                   child: InkWell(
-                    onTap: () {
-                      _clearForm();
-                    },
+                    onTap: () => setState(_clearForm),
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: AppColors.primary.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.primary, width: 1.5),
+                        border:
+                            Border.all(color: AppColors.primary, width: 1.5),
                       ),
                       child: const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             children: [
-                              Icon(Icons.person_add_alt_1_rounded, color: AppColors.primary, size: 20),
+                              Icon(Icons.person_add_alt_1_rounded,
+                                  color: AppColors.primary, size: 20),
                               SizedBox(width: 6),
                               Expanded(
                                 child: Text(
@@ -1359,7 +1485,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                           SizedBox(height: 4),
                           Text(
                             'Add someone without a TurfScore account',
-                            style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                            style: TextStyle(
+                                fontSize: 11, color: AppColors.textSecondary),
                           ),
                         ],
                       ),
@@ -1376,14 +1503,16 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                       decoration: BoxDecoration(
                         color: Colors.grey.shade50,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300, width: 1.5),
+                        border:
+                            Border.all(color: Colors.grey.shade300, width: 1.5),
                       ),
                       child: const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             children: [
-                              Icon(Icons.person_search_rounded, color: Colors.black87, size: 20),
+                              Icon(Icons.person_search_rounded,
+                                  color: Colors.black87, size: 20),
                               SizedBox(width: 6),
                               Expanded(
                                 child: Text(
@@ -1400,7 +1529,8 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                           SizedBox(height: 4),
                           Text(
                             'Search registered player by phone',
-                            style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                            style: TextStyle(
+                                fontSize: 11, color: AppColors.textSecondary),
                           ),
                         ],
                       ),
@@ -1441,44 +1571,81 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: _nameController,
-                      decoration: const InputDecoration(
-                          labelText: 'Player Name *',
-                          border: OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _jerseyController,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                              LengthLimitingTextInputFormatter(3),
-                            ],
-                            decoration: const InputDecoration(
-                                labelText: 'Jersey #',
-                                helperText: 'Numbers only; up to 3 digits',
-                                border: OutlineInputBorder()),
-                          ),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                          value: PlayerIdentityPrivacy.adult,
+                          label: Text('Adult 18+'),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: _phoneController,
-                            keyboardType: TextInputType.phone,
-                            decoration: const InputDecoration(
-                                labelText: 'Phone (Optional)',
-                                border: OutlineInputBorder()),
-                          ),
+                        ButtonSegment(
+                          value: PlayerIdentityPrivacy.youthOrUnknown,
+                          label: Text('Youth / unsure'),
                         ),
                       ],
+                      selected: {_identityPrivacy},
+                      onSelectionChanged: (selection) {
+                        setState(() {
+                          _identityPrivacy = selection.first;
+                          if (_identityPrivacy != PlayerIdentityPrivacy.adult) {
+                            _nameController.clear();
+                            _phoneController.clear();
+                            _jerseyController.clear();
+                          }
+                        });
+                      },
                     ),
+                    const SizedBox(height: 8),
+                    if (_identityPrivacy == PlayerIdentityPrivacy.adult) ...[
+                      const Text(
+                        'Select Adult 18+ only when you know the player is an adult. Their name and optional phone may be included in authenticated backup.',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _nameController,
+                        decoration: const InputDecoration(
+                            labelText: 'Player Name *',
+                            border: OutlineInputBorder()),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _jerseyController,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(3),
+                              ],
+                              decoration: const InputDecoration(
+                                  labelText: 'Jersey #',
+                                  helperText: 'Numbers only; up to 3 digits',
+                                  border: OutlineInputBorder()),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: _phoneController,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                  labelText: 'Phone (Optional)',
+                                  border: OutlineInputBorder()),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else
+                      const Text(
+                        'No name, phone number, or jersey number is saved for this player. TurfScore uses a neutral label for each match, and matches involving this player stay on this device.',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                    isExpanded: true,
+                      isExpanded: true,
                       value: _selectedRole,
                       decoration: const InputDecoration(
                           labelText: 'Player Primary Role',
@@ -1653,7 +1820,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                     ),
                     title: Row(
                       children: [
-                        Text(player.name,
+                        Text(_displayPlayerName(player),
                             style:
                                 const TextStyle(fontWeight: FontWeight.bold)),
                         if (player.isCaptain) ...[
@@ -1729,7 +1896,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                     color: Colors.grey.shade100,
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
-                      title: Text(player.name,
+                      title: Text(_displayPlayerName(player),
                           style: const TextStyle(color: Colors.grey)),
                       subtitle: Text(_formatRole(player.role),
                           style: const TextStyle(color: Colors.grey)),

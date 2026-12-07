@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/auth/auth_notifier.dart';
+import '../../core/services/analytics_service.dart';
 import '../../core/theme.dart';
 import '../common/widgets/sports_ui.dart';
 import '../profile/profile_notifier.dart';
@@ -29,6 +30,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService.logOnboardingStarted();
     _loadGuestProfile();
   }
 

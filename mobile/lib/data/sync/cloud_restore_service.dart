@@ -4,10 +4,16 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:drift/drift.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/auth/auth_notifier.dart';
+import '../../core/config/env_config.dart';
+import '../../core/services/analytics_service.dart';
+import '../../core/services/crashlytics_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../main.dart';
 import '../local/database.dart';
+import '../repositories/match_repository.dart';
 import 'guest_backup_service.dart';
+import 'sync_manager.dart';
 
 final cloudRestoreServiceProvider = Provider<CloudRestoreService>((ref) {
   final db = ref.watch(databaseProvider);
@@ -16,6 +22,73 @@ final cloudRestoreServiceProvider = Provider<CloudRestoreService>((ref) {
 
 final matchesAwaitingCloudReconciliationProvider =
     StateProvider<int>((ref) => 0);
+
+/// Refreshes this signed-in account's cloud data into local Drift storage.
+/// Shared match visibility is still enforced by the existing RLS policies.
+Future<CloudRestoreResult?> refreshAuthenticatedCloudData(
+  ProviderContainer container,
+) async {
+  final initialAuth = container.read(authNotifierProvider);
+  final uid = initialAuth.isAuthenticated ? initialAuth.user?.id : null;
+  if (uid == null || uid.isEmpty || !SupabaseService.isInitialized) return null;
+
+  bool isCurrentAccount() {
+    final current = container.read(authNotifierProvider);
+    return current.isAuthenticated && current.user?.id == uid;
+  }
+
+  final profileId =
+      await SupabaseService.resolveCurrentProfileId(forceRefresh: true);
+  if (!isCurrentAccount() || profileId == null || profileId.isEmpty)
+    return null;
+
+  try {
+    await container
+        .read(syncManagerProvider)
+        .triggerSync(reason: 'manual_account_refresh');
+  } catch (error) {
+    debugPrint(
+      '[TurfScore:AccountRefresh] Outbound sync unavailable: ${error.runtimeType}',
+    );
+  }
+  if (!isCurrentAccount()) return null;
+
+  try {
+    final reconciled = await SupabaseService.client
+        ?.rpc('reconcile_my_historical_players_rpc');
+    if (isCurrentAccount() &&
+        reconciled is Map &&
+        reconciled['historical_player_ids'] is List) {
+      final historicalIds =
+          List<String>.from(reconciled['historical_player_ids'] as List);
+      final canonicalId = reconciled['canonical_player_id'] as String?;
+      final authority = Uri.parse(EnvConfig.supabaseUrl).authority;
+      await container.read(sharedPrefsProvider).setStringList(
+        'historical_player_ids_${authority}_$uid',
+        [if (canonicalId != null) canonicalId, ...historicalIds],
+      );
+    }
+  } catch (error) {
+    debugPrint(
+      '[TurfScore:AccountRefresh] Identity reconciliation unavailable: ${error.runtimeType}',
+    );
+  }
+  if (!isCurrentAccount()) return null;
+
+  final result =
+      await container.read(cloudRestoreServiceProvider).restoreUserData(
+            profileId,
+            isCurrentAccount: isCurrentAccount,
+          );
+  if (!isCurrentAccount()) return result;
+  if (result.isSuccess || result.isPartial) {
+    container.read(matchesAwaitingCloudReconciliationProvider.notifier).state =
+        result.skippedMatches.length;
+    container.invalidate(matchHistoryStreamProvider);
+    container.invalidate(activeMatchStreamProvider);
+  }
+  return result;
+}
 
 class CloudRestoreResult {
   final bool isSuccess;
@@ -119,12 +192,13 @@ class CloudRestoreService {
       debugPrint(
           '[TurfScore][CLOUD_RESTORE][FETCH] table=team_players count=${cloudTeamPlayers.length}');
 
-      // RLS exposes owned matches and completed scorecards shared with players.
+      // RLS exposes owned matches plus authenticated participants' live and
+      // completed scorecards. Shared live rows are cached read-only below.
       onProgress?.call('Restoring matches...');
       final matchesResponse = await client
           .from('matches')
           .select()
-          .or('created_by_profile_id.eq.$profileId,status.eq.completed')
+          .or('created_by_profile_id.eq.$profileId,status.in.(completed,live,inProgress,inningsBreak,inningsReview,matchReview,awaitingNextBatter,awaitingNextBowler,paused,secondInnings,secondInningsSetup,resultPending)')
           .filter('deleted_at', 'is', null);
       final cloudMatches =
           List<Map<String, dynamic>>.from(matchesResponse as List);
@@ -137,16 +211,20 @@ class CloudRestoreService {
           .map((match) => match['id'] as String)
           .toList();
       final scorecardTeams = {for (final team in cloudTeams) team['id']: team};
-      final scorecardPlayers = {for (final player in cloudPlayers) player['id']: player};
+      final scorecardPlayers = {
+        for (final player in cloudPlayers) player['id']: player
+      };
       if (sharedMatchIds.isNotEmpty) {
         final directory = await client.rpc(
           'get_participant_scorecard_directory_rpc',
           params: {'p_match_ids': sharedMatchIds},
         ) as Map;
-        for (final team in List<Map<String, dynamic>>.from(directory['teams'] as List)) {
+        for (final team
+            in List<Map<String, dynamic>>.from(directory['teams'] as List)) {
           scorecardTeams.putIfAbsent(team['id'], () => team);
         }
-        for (final player in List<Map<String, dynamic>>.from(directory['players'] as List)) {
+        for (final player
+            in List<Map<String, dynamic>>.from(directory['players'] as List)) {
           if (scorecardPlayers.containsKey(player['id'])) continue;
           scorecardPlayers[player['id']] = player;
           // Only the signed-in user's own historical aliases belong in their
@@ -263,18 +341,22 @@ class CloudRestoreService {
         locallyDeletedDrafts.addAll(
           cloudMatches
               .where((row) =>
-                  AppDatabase.draftStatuses.contains(row['status'] ?? 'draft') &&
+                  AppDatabase.draftStatuses
+                      .contains(row['status'] ?? 'draft') &&
                   deletedDraftIds.contains(row['id']))
               .map((row) => row['id'] as String),
         );
-        cloudMatches.removeWhere((row) => locallyDeletedDrafts.contains(row['id']));
-        skippedMatches.removeWhere((id, _) => locallyDeletedDrafts.contains(id));
+        cloudMatches
+            .removeWhere((row) => locallyDeletedDrafts.contains(row['id']));
+        skippedMatches
+            .removeWhere((id, _) => locallyDeletedDrafts.contains(id));
 
         final pending = await (_db.select(_db.syncQueueTable)
               ..where((q) =>
                   q.matchId.isIn(matchIds) &
                   q.status.equals('synced').not() &
-                  (q.entityType.equals('match') & q.operation.equals('delete')).not()))
+                  (q.entityType.equals('match') & q.operation.equals('delete'))
+                      .not()))
             .get();
         for (final item in pending) {
           skippedMatches.putIfAbsent(
@@ -303,15 +385,21 @@ class CloudRestoreService {
           }
         }
         final localActive = await _db.getActiveMatch();
-        final restorable = cloudMatches.where(
-          (match) => !skippedMatches.containsKey(match['id']),
-        ).toList();
+        final restorable = cloudMatches
+            .where(
+              (match) => !skippedMatches.containsKey(match['id']),
+            )
+            .toList();
         bool isActive(Map<String, dynamic> match) =>
-            AppDatabase.isActiveMatchStatus(match['status'] as String? ?? 'draft');
-        final activeCandidates = restorable.where(isActive).toList();
+            AppDatabase.isActiveMatchStatus(
+                match['status'] as String? ?? 'draft');
+        final activeCandidates = restorable
+            .where((match) =>
+                isActive(match) && match['created_by_profile_id'] == profileId)
+            .toList();
         final replacesLocalActive = localActive != null &&
-            restorable.any((match) =>
-                match['id'] == localActive.id && !isActive(match));
+            restorable.any(
+                (match) => match['id'] == localActive.id && !isActive(match));
         final retainedActiveId = replacesLocalActive ? null : localActive?.id;
         for (final match in activeCandidates) {
           final id = match['id'] as String;
@@ -475,6 +563,8 @@ class CloudRestoreService {
         for (final m in orderedMatches) {
           final mId = m['id'] as String;
           if (skippedMatches.containsKey(mId)) continue;
+          final isSharedLiveMatch =
+              m['created_by_profile_id'] != profileId && isActive(m);
           final team1Id = m['team1_id'] as String;
           final team2Id = m['team2_id'] as String;
 
@@ -501,7 +591,8 @@ class CloudRestoreService {
                   allowConsecutiveOvers:
                       Value(m['allow_consecutive_overs'] as bool? ?? false),
                   venueName: Value(m['venue_name'] as String?),
-                  scheduledAt: Value(_parseEpochMs(m['match_date'] ?? m['created_at'])),
+                  scheduledAt:
+                      Value(_parseEpochMs(m['match_date'] ?? m['created_at'])),
                   startedAt: Value(_parseEpochMsNullable(m['started_at'])),
                   endedAt: Value(_parseEpochMsNullable(m['ended_at'])),
                   status: Value(m['status'] as String? ?? 'draft'),
@@ -530,8 +621,9 @@ class CloudRestoreService {
                   teamBSquadJson:
                       Value(squadB.isNotEmpty ? jsonEncode(squadB) : null),
                   stateJson: Value(snapshots[mId]),
-                  currentScorerDeviceId: Value(
-                      m['current_scorer_device_id'] as String? ??
+                  currentScorerDeviceId: Value(isSharedLiveMatch
+                      ? AppDatabase.participantReadOnlyScorerDeviceId
+                      : m['current_scorer_device_id'] as String? ??
                           'cloud_restore'),
                   createdAt: Value(_parseEpochMs(m['created_at'])),
                   updatedAt: Value(_parseEpochMsNullable(m['updated_at']) ??
@@ -561,6 +653,10 @@ class CloudRestoreService {
           'matchesRestored=${cloudMatches.length - skippedMatches.length} '
           'matchesSkipped=${skippedMatches.length} '
           'deliveriesRestored=${restoredRows(cloudDeliveries)}');
+      AnalyticsService.logCloudRestoreCompleted(
+        result: complete ? 'success' : 'partial',
+        matchesRestored: cloudMatches.length - skippedMatches.length,
+      );
       return CloudRestoreResult(
         isSuccess: complete,
         profilesRestored: 1,
@@ -576,6 +672,7 @@ class CloudRestoreService {
       );
     } catch (e, stack) {
       debugPrint('[TurfScore][CLOUD_RESTORE][ERROR] $e\n$stack');
+      CrashlyticsService.recordCloudBackupError(e, stack, stage: 'cloud_restore');
       return CloudRestoreResult(
         isSuccess: false,
         errorMessage: e.toString(),
@@ -720,7 +817,8 @@ class CloudRestoreService {
         final openingNonStriker = inn['opening_non_striker_id'] as String?;
         final openingBowler = inn['opening_bowler_id'] as String?;
         bool isPlaying(String? playerId, Object teamId) =>
-            playerId != null && matchPlayers.any((member) =>
+            playerId != null &&
+            matchPlayers.any((member) =>
                 member['player_id'] == playerId &&
                 member['team_id'] == teamId &&
                 member['is_playing_xi'] != false &&
@@ -739,12 +837,15 @@ class CloudRestoreService {
           'totalRuns': totalRuns,
           'totalWickets': totalWickets,
           'legalBallsBowled': legalBalls,
-          'strikerId': positions?.strikerId ?? (hasOpeningSetup ? openingStriker : ''),
+          'strikerId':
+              positions?.strikerId ?? (hasOpeningSetup ? openingStriker : ''),
           'nonStrikerId': positions?.nonStrikerId ??
               (hasOpeningSetup ? openingNonStriker : ''),
-          'currentBowlerId':
-              overEnded ? null : last?.bowlerId ?? (hasOpeningSetup ? openingBowler : null),
-          if (hasOpeningSetup) 'battingOrder': [openingStriker, openingNonStriker],
+          'currentBowlerId': overEnded
+              ? null
+              : last?.bowlerId ?? (hasOpeningSetup ? openingBowler : null),
+          if (hasOpeningSetup)
+            'battingOrder': [openingStriker, openingNonStriker],
           'previousOverBowlerId': overEnded ? last?.bowlerId : null,
           'activeOverId': hasOpeningSetup
               ? '${localInningsId}_over_0'
@@ -779,8 +880,8 @@ class CloudRestoreService {
           inningsStates.first['isCompleted'] == false &&
           inningsStates.last['isCompleted'] == false &&
           inningsStates.last['strikerId'] == '' &&
-          !events.any((event) =>
-              event.inningsId == inningsStates.last['inningsId'])) {
+          !events.any(
+              (event) => event.inningsId == inningsStates.last['inningsId'])) {
         inningsStates.removeLast();
       }
 

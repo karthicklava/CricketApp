@@ -23,7 +23,7 @@ void main() {
 
   tearDown(() => database.close());
 
-  test('late squad membership, snapshot, audit and sync persist together',
+  test('late private player persists locally and blocks match synchronization',
       () async {
     final engine = CricketScoringEngine.createMatch(
       matchId: 'm',
@@ -72,9 +72,15 @@ void main() {
     );
 
     expect(await repository.getLiveSquadChanges('m'), hasLength(1));
-    expect((await repository.getMatchState('m'))!.teamA.players.last.name,
-        'Ravi');
-    expect(await database.getPendingSyncItems(), hasLength(1));
+    expect(
+        (await repository.getMatchState('m'))!.teamA.players.last.name, 'Ravi');
+    expect(await database.getPendingSyncItems(), isEmpty);
+    expect((await database.getMatchById('m'))!.privacyLocalOnly, isTrue);
+    final blocked = await (database.select(database.syncQueueTable)
+          ..where((item) => item.matchId.equals('m')))
+        .get();
+    expect(blocked, hasLength(1));
+    expect(blocked.single.status, 'blocked');
   });
 
   test('database uniqueness prevents duplicate squad identity', () async {

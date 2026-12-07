@@ -1,8 +1,10 @@
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/auth/auth_notifier.dart';
+import '../../core/services/push_notification_service.dart';
 import '../../core/theme.dart';
 import '../../data/cloud/models/cloud_notification.dart';
 import '../common/widgets/sports_ui.dart';
@@ -16,14 +18,34 @@ class NotificationsScreen extends ConsumerStatefulWidget {
 }
 
 class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
+  bool _showPermissionBanner = false;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && ref.read(authNotifierProvider).isAuthenticated) {
-        ref.read(notificationNotifierProvider.notifier).refresh();
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !ref.read(authNotifierProvider).isAuthenticated) return;
+      ref.read(notificationNotifierProvider.notifier).refresh();
+      try {
+        final status = await ref
+            .read(pushNotificationServiceProvider)
+            .getPermissionStatus();
+        if (mounted && status == AuthorizationStatus.notDetermined) {
+          setState(() => _showPermissionBanner = true);
+        }
+      } catch (_) {}
     });
+  }
+
+  Future<void> _enablePushAlerts() async {
+    final pushService = ref.read(pushNotificationServiceProvider);
+    final status = await pushService.requestNotificationPermission();
+    if (!mounted) return;
+    setState(() => _showPermissionBanner = false);
+    if (status == AuthorizationStatus.authorized ||
+        status == AuthorizationStatus.provisional) {
+      await pushService.registerDevice();
+    }
   }
 
   @override
@@ -60,6 +82,32 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
               onRefresh: () => notifier.refresh(),
               child: Column(
                 children: [
+                  if (_showPermissionBanner)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryTint,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.notifications_active_outlined,
+                              color: AppColors.primary),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Enable alerts to know when you are added to a team or a match finishes.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _enablePushAlerts,
+                            child: const Text('Enable'),
+                          ),
+                        ],
+                      ),
+                    ),
                   // Filter Chips Bar
                   Container(
                     padding:

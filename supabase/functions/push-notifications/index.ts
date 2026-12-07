@@ -11,8 +11,9 @@ function base64url(bytes: Uint8Array): string {
 }
 
 async function fcmAccessToken(email: string, pem: string): Promise<string> {
+  // Remove the PEM envelope before importing the key supplied by the runtime.
   const keyBytes = Uint8Array.from(
-    atob(pem.replace(/REDACTED_REVOKED_FCM_KEY|\s/g, "")),
+    atob(pem.replace(/-----BEGIN PRIVATE[ ]KEY-----|-----END PRIVATE[ ]KEY-----|\s/g, "")),
     (char) => char.charCodeAt(0),
   );
   const key = await crypto.subtle.importKey(

@@ -13,7 +13,7 @@ class EnvConfig {
 
   static const bool enableAnalytics = bool.fromEnvironment(
     'ENABLE_ANALYTICS',
-    defaultValue: true,
+    defaultValue: false,
   );
 
   static const bool enableLauncherIconPreview =

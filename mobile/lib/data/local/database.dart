@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
+import '../../core/services/crashlytics_service.dart';
 
 part 'database.g.dart';
 
@@ -27,6 +28,10 @@ class PlayersTable extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
   TextColumn get phone => text().nullable()();
+  // `adult` is an explicit scorer confirmation. Until then, keep identity
+  // details local and use neutral match labels.
+  TextColumn get identityPrivacy =>
+      text().withDefault(const Constant('unknown'))();
   TextColumn get jerseyNumber => text().nullable()();
   TextColumn get role => text().withDefault(const Constant(
       'allRounder'))(); // batter, bowler, allRounder, wicketKeeper, wicketKeeperBatter
@@ -87,6 +92,8 @@ class MatchesTable extends Table {
   IntColumn get version => integer().withDefault(const Constant(1))();
   TextColumn get syncStatus =>
       text().withDefault(const Constant('localOnly'))();
+  BoolColumn get privacyLocalOnly =>
+      boolean().withDefault(const Constant(false))();
   TextColumn get stateJson => text().nullable()();
   TextColumn get setupDraftJson => text().nullable()();
   IntColumn get createdAt => integer()();
@@ -210,9 +217,11 @@ class MatchAwardsTable extends Table {
 
 class SyncQueueTable extends Table {
   IntColumn get id => integer().autoIncrement()();
-  TextColumn get entityType => text().withDefault(const Constant('delivery'))(); // profile, player, team, team_player, match, delivery
+  TextColumn get entityType => text().withDefault(const Constant(
+      'delivery'))(); // profile, player, team, team_player, match, delivery
   TextColumn get entityId => text().withDefault(const Constant(''))();
-  TextColumn get operation => text().withDefault(const Constant('create'))(); // create, update, delete
+  TextColumn get operation =>
+      text().withDefault(const Constant('create'))(); // create, update, delete
   IntColumn get priority => integer().withDefault(const Constant(8))(); // 1..8
   TextColumn get dependencyEntityType => text().nullable()();
   TextColumn get dependencyEntityId => text().nullable()();
@@ -222,8 +231,8 @@ class SyncQueueTable extends Table {
   IntColumn get attempts => integer().withDefault(const Constant(0))();
   IntColumn get nextRetryAt => integer().nullable()();
   IntColumn get lastAttemptAt => integer().nullable()();
-  TextColumn get status => text().withDefault(
-      const Constant('pending'))(); // pending, syncing, retry_pending, blocked, synced, permanent_failure
+  TextColumn get status => text().withDefault(const Constant(
+      'pending'))(); // pending, syncing, retry_pending, blocked, synced, permanent_failure
   TextColumn get errorMessage => text().nullable()();
   IntColumn get createdAt => integer().withDefault(const Constant(0))();
   IntColumn get updatedAt => integer().withDefault(const Constant(0))();
@@ -248,7 +257,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 21;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -257,70 +266,72 @@ class AppDatabase extends _$AppDatabase {
           await customStatement(_singleActiveMatchIndexSql);
         },
         onUpgrade: (m, from, to) async {
-          Future<bool> tableExists(String tableName) async {
-            final rows = await customSelect(
-              "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-              variables: [Variable.withString(tableName)],
-            ).get();
-            return rows.isNotEmpty;
-          }
-
-          Future<bool> columnExists(String tableName, String columnName) async {
-            final rows =
-                await customSelect('PRAGMA table_info($tableName)').get();
-            return rows.any((row) => row.read<String>('name') == columnName);
-          }
-
-          Future<void> safeCreateTable(TableInfo table) async {
-            final exists = await tableExists(table.actualTableName);
-            if (!exists) {
-              await m.createTable(table);
+          try {
+            Future<bool> tableExists(String tableName) async {
+              final rows = await customSelect(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                variables: [Variable.withString(tableName)],
+              ).get();
+              return rows.isNotEmpty;
             }
-          }
 
-          Future<void> safeAddColumn(
-              TableInfo table, GeneratedColumn column) async {
-            final exists =
-                await columnExists(table.actualTableName, column.name);
-            if (!exists) {
-              try {
-                await m.addColumn(table, column);
-              } catch (e) {
-                if (!e.toString().contains('duplicate column name')) {
-                  rethrow;
+            Future<bool> columnExists(
+                String tableName, String columnName) async {
+              final rows =
+                  await customSelect('PRAGMA table_info($tableName)').get();
+              return rows.any((row) => row.read<String>('name') == columnName);
+            }
+
+            Future<void> safeCreateTable(TableInfo table) async {
+              final exists = await tableExists(table.actualTableName);
+              if (!exists) {
+                await m.createTable(table);
+              }
+            }
+
+            Future<void> safeAddColumn(
+                TableInfo table, GeneratedColumn column) async {
+              final exists =
+                  await columnExists(table.actualTableName, column.name);
+              if (!exists) {
+                try {
+                  await m.addColumn(table, column);
+                } catch (e) {
+                  if (!e.toString().contains('duplicate column name')) {
+                    rethrow;
+                  }
                 }
               }
             }
-          }
 
-          if (from < 2) {
-            await safeAddColumn(teamsTable, teamsTable.city);
-            await safeAddColumn(teamsTable, teamsTable.color);
-            await safeAddColumn(playersTable, playersTable.jerseyNumber);
-            await safeAddColumn(playersTable, playersTable.role);
-            await safeAddColumn(playersTable, playersTable.isCaptain);
-            await safeAddColumn(playersTable, playersTable.isWicketKeeper);
-            await safeCreateTable(teamMembersTable);
-            await safeAddColumn(matchesTable, matchesTable.matchName);
-            await safeAddColumn(matchesTable, matchesTable.teamASquadJson);
-            await safeAddColumn(matchesTable, matchesTable.teamBSquadJson);
-          }
-          if (from < 3) {
-            await safeAddColumn(matchesTable, matchesTable.stateJson);
-            await safeAddColumn(deliveriesTable, deliveriesTable.wideRuns);
-            await safeAddColumn(deliveriesTable, deliveriesTable.noBallRuns);
-            await safeAddColumn(deliveriesTable, deliveriesTable.byeRuns);
-            await safeAddColumn(deliveriesTable, deliveriesTable.legByeRuns);
-            await safeAddColumn(deliveriesTable, deliveriesTable.penaltyRuns);
-            await safeAddColumn(
-                deliveriesTable, deliveriesTable.sequenceInOver);
-            await safeCreateTable(scoringAuditTable);
-          }
-          if (from < 4) {
-            await safeAddColumn(teamsTable, teamsTable.defaultCaptainId);
-            await safeAddColumn(matchesTable, matchesTable.teamACaptainId);
-            await safeAddColumn(matchesTable, matchesTable.teamBCaptainId);
-            await customStatement('''
+            if (from < 2) {
+              await safeAddColumn(teamsTable, teamsTable.city);
+              await safeAddColumn(teamsTable, teamsTable.color);
+              await safeAddColumn(playersTable, playersTable.jerseyNumber);
+              await safeAddColumn(playersTable, playersTable.role);
+              await safeAddColumn(playersTable, playersTable.isCaptain);
+              await safeAddColumn(playersTable, playersTable.isWicketKeeper);
+              await safeCreateTable(teamMembersTable);
+              await safeAddColumn(matchesTable, matchesTable.matchName);
+              await safeAddColumn(matchesTable, matchesTable.teamASquadJson);
+              await safeAddColumn(matchesTable, matchesTable.teamBSquadJson);
+            }
+            if (from < 3) {
+              await safeAddColumn(matchesTable, matchesTable.stateJson);
+              await safeAddColumn(deliveriesTable, deliveriesTable.wideRuns);
+              await safeAddColumn(deliveriesTable, deliveriesTable.noBallRuns);
+              await safeAddColumn(deliveriesTable, deliveriesTable.byeRuns);
+              await safeAddColumn(deliveriesTable, deliveriesTable.legByeRuns);
+              await safeAddColumn(deliveriesTable, deliveriesTable.penaltyRuns);
+              await safeAddColumn(
+                  deliveriesTable, deliveriesTable.sequenceInOver);
+              await safeCreateTable(scoringAuditTable);
+            }
+            if (from < 4) {
+              await safeAddColumn(teamsTable, teamsTable.defaultCaptainId);
+              await safeAddColumn(matchesTable, matchesTable.teamACaptainId);
+              await safeAddColumn(matchesTable, matchesTable.teamBCaptainId);
+              await customStatement('''
               UPDATE teams_table
               SET default_captain_id = (
                 SELECT p.id
@@ -331,7 +342,7 @@ class AppDatabase extends _$AppDatabase {
                 LIMIT 1
               )
             ''');
-            await customStatement('''
+              await customStatement('''
               UPDATE players_table
               SET is_captain = 0
               WHERE is_captain = 1
@@ -343,31 +354,31 @@ class AppDatabase extends _$AppDatabase {
                     AND t.default_captain_id IS NOT players_table.id
                 )
             ''');
-          }
-          if (from < 5) {
-            await safeAddColumn(matchesTable, matchesTable.setupDraftJson);
-          }
-          if (from < 6) {
-            await safeCreateTable(matchSquadMembersTable);
-            await customStatement(
-              'CREATE INDEX IF NOT EXISTS idx_match_squad_team '
-              'ON match_squad_members_table(match_id, team_id)',
-            );
-          }
-          if (from < 7) {
-            await safeCreateTable(matchAwardsTable);
-          }
-          if (from < 8) {
-            await safeAddColumn(teamMembersTable, teamMembersTable.isActive);
-            await safeAddColumn(teamMembersTable, teamMembersTable.joinedAt);
-            await safeAddColumn(teamMembersTable, teamMembersTable.removedAt);
-            await safeAddColumn(
-                matchSquadMembersTable, matchSquadMembersTable.isActive);
-            await safeAddColumn(
-                matchSquadMembersTable, matchSquadMembersTable.removedAt);
-          }
-          if (from < 9) {
-            await customStatement('''
+            }
+            if (from < 5) {
+              await safeAddColumn(matchesTable, matchesTable.setupDraftJson);
+            }
+            if (from < 6) {
+              await safeCreateTable(matchSquadMembersTable);
+              await customStatement(
+                'CREATE INDEX IF NOT EXISTS idx_match_squad_team '
+                'ON match_squad_members_table(match_id, team_id)',
+              );
+            }
+            if (from < 7) {
+              await safeCreateTable(matchAwardsTable);
+            }
+            if (from < 8) {
+              await safeAddColumn(teamMembersTable, teamMembersTable.isActive);
+              await safeAddColumn(teamMembersTable, teamMembersTable.joinedAt);
+              await safeAddColumn(teamMembersTable, teamMembersTable.removedAt);
+              await safeAddColumn(
+                  matchSquadMembersTable, matchSquadMembersTable.isActive);
+              await safeAddColumn(
+                  matchSquadMembersTable, matchSquadMembersTable.removedAt);
+            }
+            if (from < 9) {
+              await customStatement('''
               UPDATE matches_table
               SET status = 'abandoned'
               WHERE status IN ($_activeStatusSqlList)
@@ -378,36 +389,39 @@ class AppDatabase extends _$AppDatabase {
                   LIMIT 1
                 )
             ''');
-            await customStatement(_singleActiveMatchIndexSql);
-          }
-          if (from < 10) {
-            await safeAddColumn(matchesTable, matchesTable.endReasonCode);
-            await safeAddColumn(matchesTable, matchesTable.endReasonText);
-            await safeAddColumn(matchesTable, matchesTable.endNote);
-            await safeAddColumn(matchesTable, matchesTable.endedManually);
-            await safeAddColumn(matchesTable, matchesTable.endedAt);
-            await safeAddColumn(matchesTable, matchesTable.endedBy);
-            await safeAddColumn(matchesTable, matchesTable.winnerTeamId);
-            await safeAddColumn(matchesTable, matchesTable.loserTeamId);
-            await safeAddColumn(matchesTable, matchesTable.resultType);
-            await safeAddColumn(matchesTable, matchesTable.resultText);
-          }
-          if (from < 11) {
-            await safeAddColumn(matchesTable, matchesTable.teamAWicketkeeperId);
-            await safeAddColumn(matchesTable, matchesTable.teamBWicketkeeperId);
-          }
-          if (from < 12) {
-            await safeAddColumn(matchesTable, matchesTable.totalOvers);
-            await safeAddColumn(matchesTable, matchesTable.ballsPerOver);
-            await safeAddColumn(matchesTable, matchesTable.maxOversPerBowler);
-            await safeAddColumn(matchesTable, matchesTable.allowConsecutiveOvers);
-            await safeAddColumn(
-                matchesTable, matchesTable.maxOversWasManuallyEdited);
-          }
-          if (from < 13) {
-            await safeAddColumn(
-                deliveriesTable, deliveriesTable.additionalWideRuns);
-            await customStatement('''
+              await customStatement(_singleActiveMatchIndexSql);
+            }
+            if (from < 10) {
+              await safeAddColumn(matchesTable, matchesTable.endReasonCode);
+              await safeAddColumn(matchesTable, matchesTable.endReasonText);
+              await safeAddColumn(matchesTable, matchesTable.endNote);
+              await safeAddColumn(matchesTable, matchesTable.endedManually);
+              await safeAddColumn(matchesTable, matchesTable.endedAt);
+              await safeAddColumn(matchesTable, matchesTable.endedBy);
+              await safeAddColumn(matchesTable, matchesTable.winnerTeamId);
+              await safeAddColumn(matchesTable, matchesTable.loserTeamId);
+              await safeAddColumn(matchesTable, matchesTable.resultType);
+              await safeAddColumn(matchesTable, matchesTable.resultText);
+            }
+            if (from < 11) {
+              await safeAddColumn(
+                  matchesTable, matchesTable.teamAWicketkeeperId);
+              await safeAddColumn(
+                  matchesTable, matchesTable.teamBWicketkeeperId);
+            }
+            if (from < 12) {
+              await safeAddColumn(matchesTable, matchesTable.totalOvers);
+              await safeAddColumn(matchesTable, matchesTable.ballsPerOver);
+              await safeAddColumn(matchesTable, matchesTable.maxOversPerBowler);
+              await safeAddColumn(
+                  matchesTable, matchesTable.allowConsecutiveOvers);
+              await safeAddColumn(
+                  matchesTable, matchesTable.maxOversWasManuallyEdited);
+            }
+            if (from < 13) {
+              await safeAddColumn(
+                  deliveriesTable, deliveriesTable.additionalWideRuns);
+              await customStatement('''
               UPDATE deliveries_table
               SET additional_wide_runs = CASE
                 WHEN extras_type = 'wide' AND wide_runs > 1
@@ -415,58 +429,125 @@ class AppDatabase extends _$AppDatabase {
                 ELSE 0
               END
             ''');
-          }
-          if (from < 14) {
-            await safeAddColumn(matchesTable, matchesTable.startedAt);
-            await safeAddColumn(matchesTable, matchesTable.matchTimeZone);
-          }
-          if (from < 15) {
-            await customStatement('''
+            }
+            if (from < 14) {
+              await safeAddColumn(matchesTable, matchesTable.startedAt);
+              await safeAddColumn(matchesTable, matchesTable.matchTimeZone);
+            }
+            if (from < 15) {
+              await customStatement('''
               UPDATE players_table
               SET batting_style = 'notSet'
               WHERE batting_style IS NULL OR TRIM(batting_style) = ''
             ''');
-            await customStatement('''
+              await customStatement('''
               UPDATE players_table
               SET bowling_style = 'notSet'
               WHERE bowling_style IS NULL OR TRIM(bowling_style) = ''
             ''');
-          }
-          if (from < 16) {
-            await customStatement(
-                'DROP INDEX IF EXISTS idx_single_active_match');
-            await customStatement(_singleActiveMatchIndexSql);
-          }
-          if (from < 17) {
-            await safeAddColumn(matchesTable, matchesTable.tossWinnerTeamId);
-            await safeAddColumn(matchesTable, matchesTable.tossDecision);
-            await safeAddColumn(matchesTable, matchesTable.tossCallingTeamId);
-            await safeAddColumn(matchesTable, matchesTable.tossCall);
-            await safeAddColumn(matchesTable, matchesTable.coinResult);
-          }
-          if (from < 18) {
-            await safeAddColumn(matchesTable, matchesTable.updatedAt);
-          }
-          if (from < 19) {
-            // These fields existed in the logical queue model but were not
-            // guaranteed on older installed SQLite databases. They make the
-            // queue durable enough to resume delivery tombstones safely.
-            await safeCreateTable(syncQueueTable);
-            await safeAddColumn(syncQueueTable, syncQueueTable.entityType);
-            await safeAddColumn(syncQueueTable, syncQueueTable.entityId);
-            await safeAddColumn(syncQueueTable, syncQueueTable.operation);
-            await safeAddColumn(syncQueueTable, syncQueueTable.priority);
-            await safeAddColumn(
-                syncQueueTable, syncQueueTable.dependencyEntityType);
-            await safeAddColumn(
-                syncQueueTable, syncQueueTable.dependencyEntityId);
-            await safeAddColumn(syncQueueTable, syncQueueTable.attempts);
-            await safeAddColumn(syncQueueTable, syncQueueTable.nextRetryAt);
-            await safeAddColumn(syncQueueTable, syncQueueTable.lastAttemptAt);
-            await safeAddColumn(syncQueueTable, syncQueueTable.status);
-            await safeAddColumn(syncQueueTable, syncQueueTable.errorMessage);
-            await safeAddColumn(syncQueueTable, syncQueueTable.createdAt);
-            await safeAddColumn(syncQueueTable, syncQueueTable.updatedAt);
+            }
+            if (from < 16) {
+              await customStatement(
+                  'DROP INDEX IF EXISTS idx_single_active_match');
+              await customStatement(_singleActiveMatchIndexSql);
+            }
+            if (from < 17) {
+              await safeAddColumn(matchesTable, matchesTable.tossWinnerTeamId);
+              await safeAddColumn(matchesTable, matchesTable.tossDecision);
+              await safeAddColumn(matchesTable, matchesTable.tossCallingTeamId);
+              await safeAddColumn(matchesTable, matchesTable.tossCall);
+              await safeAddColumn(matchesTable, matchesTable.coinResult);
+            }
+            if (from < 18) {
+              await safeAddColumn(matchesTable, matchesTable.updatedAt);
+            }
+            if (from < 19) {
+              // These fields existed in the logical queue model but were not
+              // guaranteed on older installed SQLite databases. They make the
+              // queue durable enough to resume delivery tombstones safely.
+              await safeCreateTable(syncQueueTable);
+              await safeAddColumn(syncQueueTable, syncQueueTable.entityType);
+              await safeAddColumn(syncQueueTable, syncQueueTable.entityId);
+              await safeAddColumn(syncQueueTable, syncQueueTable.operation);
+              await safeAddColumn(syncQueueTable, syncQueueTable.priority);
+              await safeAddColumn(
+                  syncQueueTable, syncQueueTable.dependencyEntityType);
+              await safeAddColumn(
+                  syncQueueTable, syncQueueTable.dependencyEntityId);
+              await safeAddColumn(syncQueueTable, syncQueueTable.attempts);
+              await safeAddColumn(syncQueueTable, syncQueueTable.nextRetryAt);
+              await safeAddColumn(syncQueueTable, syncQueueTable.lastAttemptAt);
+              await safeAddColumn(syncQueueTable, syncQueueTable.status);
+              await safeAddColumn(syncQueueTable, syncQueueTable.errorMessage);
+              await safeAddColumn(syncQueueTable, syncQueueTable.createdAt);
+              await safeAddColumn(syncQueueTable, syncQueueTable.updatedAt);
+            }
+            if (from < 20) {
+              await customStatement(
+                  'DROP INDEX IF EXISTS idx_single_active_match');
+              await customStatement(_singleActiveMatchIndexSql);
+            }
+            if (from < 21) {
+              if (await tableExists(playersTable.actualTableName)) {
+                await safeAddColumn(playersTable, playersTable.identityPrivacy);
+              }
+              final matchesExist =
+                  await tableExists(matchesTable.actualTableName);
+              if (matchesExist) {
+                await safeAddColumn(
+                    matchesTable, matchesTable.privacyLocalOnly);
+              }
+              // Existing players have no age/consent classification. Keep their
+              // records intact, but prevent their future match data from being
+              // uploaded until the scorer explicitly classifies them. Historical
+              // migration fixtures can intentionally omit local scoring tables.
+              if (matchesExist &&
+                  await tableExists(playersTable.actualTableName) &&
+                  await tableExists(matchSquadMembersTable.actualTableName) &&
+                  await tableExists(teamMembersTable.actualTableName)) {
+                await customStatement('''
+              UPDATE matches_table
+              SET privacy_local_only = 1
+              WHERE EXISTS (
+                SELECT 1
+                FROM match_squad_members_table squad
+                JOIN players_table player ON player.id = squad.player_id
+                WHERE squad.match_id = matches_table.id
+                  AND player.identity_privacy <> 'adult'
+              )
+              OR (
+                NOT EXISTS (
+                  SELECT 1 FROM match_squad_members_table squad
+                  WHERE squad.match_id = matches_table.id
+                )
+                AND EXISTS (
+                  SELECT 1
+                  FROM team_members_table membership
+                  JOIN players_table player ON player.id = membership.player_id
+                  WHERE membership.team_id IN (
+                    matches_table.team_a_id, matches_table.team_b_id
+                  )
+                    AND player.identity_privacy <> 'adult'
+                )
+              )
+            ''');
+                await customStatement('''
+              UPDATE sync_queue_table
+              SET status = 'blocked', error_message = 'privacy_local_only'
+              WHERE status IN ('pending', 'retry_pending', 'syncing', 'permanent_failure')
+                AND match_id IN (
+                  SELECT id FROM matches_table WHERE privacy_local_only = 1
+                )
+            ''');
+              }
+            }
+          } catch (error, stackTrace) {
+            CrashlyticsService.recordDatabaseError(
+              error,
+              stackTrace,
+              'onUpgrade_${from}_to_$to',
+            );
+            rethrow;
           }
         },
       );
@@ -618,7 +699,9 @@ class AppDatabase extends _$AppDatabase {
         'secondInnings',
         'secondInningsSetup',
         'resultPending',
-      ]);
+      ]) &
+      match.currentScorerDeviceId
+          .isNotValue(AppDatabase.participantReadOnlyScorerDeviceId);
 
   Future<int> createMatch(MatchesTableCompanion match) async {
     return transaction(() async {
@@ -666,6 +749,9 @@ class AppDatabase extends _$AppDatabase {
     'resultPending',
   };
 
+  static const String participantReadOnlyScorerDeviceId =
+      'participant_read_only';
+
   static const String _activeStatusSqlList =
       "'setupCompleted','ready','tossCompleted','live','inProgress',"
       "'inningsReview','inningsBreak','matchReview',"
@@ -673,11 +759,13 @@ class AppDatabase extends _$AppDatabase {
       "'secondInnings','secondInningsSetup','resultPending'";
   static const String _singleActiveMatchIndexSql =
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_single_active_match '
-      'ON matches_table ((1)) WHERE status IN ($_activeStatusSqlList)';
+      'ON matches_table ((1)) WHERE status IN ($_activeStatusSqlList) '
+      "AND current_scorer_device_id != '$participantReadOnlyScorerDeviceId'";
 
   Future<List<MatchesTableData>> getAllMatches() => select(matchesTable).get();
 
-  Stream<List<MatchesTableData>> watchAllMatches() => select(matchesTable).watch();
+  Stream<List<MatchesTableData>> watchAllMatches() =>
+      select(matchesTable).watch();
 
   Future<MatchesTableData?> getActiveMatch({String? excludingMatchId}) =>
       (select(matchesTable)
@@ -729,22 +817,33 @@ class AppDatabase extends _$AppDatabase {
 
   Future<List<SyncQueueTableData>> getDraftDeletionMarkers() =>
       (select(syncQueueTable)
-        ..where((row) => row.entityType.equals('match') &
-            row.operation.equals('delete'))).get();
+            ..where((row) =>
+                row.entityType.equals('match') &
+                row.operation.equals('delete')))
+          .get();
 
-  Future<void> deleteDraftMatch(String matchId, {bool syncDeletion = false}) async {
+  Future<void> deleteDraftMatch(String matchId,
+      {bool syncDeletion = false}) async {
     await transaction(() async {
-      final match = await (select(matchesTable)..where((m) => m.id.equals(matchId))).getSingleOrNull();
+      final match = await (select(matchesTable)
+            ..where((m) => m.id.equals(matchId)))
+          .getSingleOrNull();
       if (match == null) return;
       if (!draftStatuses.contains(match.status)) {
         throw StateError('Only draft matches can be deleted.');
       }
 
-      await (delete(matchSquadMembersTable)..where((s) => s.matchId.equals(matchId))).go();
-      await (delete(deliveriesTable)..where((d) => d.matchId.equals(matchId))).go();
-      await (delete(scoringAuditTable)..where((a) => a.matchId.equals(matchId))).go();
-      await (delete(matchAwardsTable)..where((a) => a.matchId.equals(matchId))).go();
-      await (delete(syncQueueTable)..where((sq) => sq.matchId.equals(matchId))).go();
+      await (delete(matchSquadMembersTable)
+            ..where((s) => s.matchId.equals(matchId)))
+          .go();
+      await (delete(deliveriesTable)..where((d) => d.matchId.equals(matchId)))
+          .go();
+      await (delete(scoringAuditTable)..where((a) => a.matchId.equals(matchId)))
+          .go();
+      await (delete(matchAwardsTable)..where((a) => a.matchId.equals(matchId)))
+          .go();
+      await (delete(syncQueueTable)..where((sq) => sq.matchId.equals(matchId)))
+          .go();
 
       await (delete(matchesTable)..where((m) => m.id.equals(matchId))).go();
 
@@ -756,7 +855,8 @@ class AppDatabase extends _$AppDatabase {
         priority: const Value(5),
         status: Value(syncDeletion ? 'pending' : 'synced'),
         matchId: Value(matchId),
-        payloadJson: Value(jsonEncode({'deleted_at': deletedAt.toIso8601String()})),
+        payloadJson:
+            Value(jsonEncode({'deleted_at': deletedAt.toIso8601String()})),
         createdAt: Value(deletedAt.millisecondsSinceEpoch),
         updatedAt: Value(deletedAt.millisecondsSinceEpoch),
       ));
@@ -803,6 +903,75 @@ class AppDatabase extends _$AppDatabase {
 
   Future<MatchesTableData?> getMatchById(String id) =>
       (select(matchesTable)..where((m) => m.id.equals(id))).getSingleOrNull();
+
+  Future<void> markMatchPrivacyLocalOnly(String matchId) async {
+    await transaction(() async {
+      await (update(matchesTable)..where((match) => match.id.equals(matchId)))
+          .write(const MatchesTableCompanion(privacyLocalOnly: Value(true)));
+      await (update(syncQueueTable)
+            ..where((item) =>
+                item.matchId.equals(matchId) &
+                item.status.isIn(const [
+                  'pending',
+                  'retry_pending',
+                  'syncing',
+                  'permanent_failure',
+                ])))
+          .write(const SyncQueueTableCompanion(
+        status: Value('blocked'),
+        errorMessage: Value('privacy_local_only'),
+      ));
+    });
+  }
+
+  /// Final local guard before a durable operation is sent to the cloud.
+  /// Unknown identity is treated conservatively as private.
+  Future<bool> isCloudOperationPrivacyBlocked({
+    required String entityType,
+    required String entityId,
+    required String matchId,
+    String? dependencyEntityId,
+    required Map<String, dynamic> payload,
+  }) async {
+    Future<bool> protectedPlayer(String? id) async {
+      if (id == null || id.isEmpty) return false;
+      final player = await getPlayerById(id);
+      return player == null || player.identityPrivacy != 'adult';
+    }
+
+    if (entityType == 'player') {
+      return protectedPlayer(entityId);
+    }
+    if (entityType == 'team_player') {
+      if (await protectedPlayer(payload['player_id'] as String?)) return true;
+    }
+    for (final key in const [
+      'player_id',
+      'striker_id',
+      'non_striker_id',
+      'bowler_id',
+      'dismissed_player_id',
+      'fielder_id',
+    ]) {
+      if (await protectedPlayer(payload[key] as String?)) return true;
+    }
+
+    final localMatchIds = <String>{
+      if (entityType == 'match') entityId,
+      if (matchId.isNotEmpty) matchId,
+      if (dependencyEntityId != null && dependencyEntityId.isNotEmpty)
+        dependencyEntityId,
+    };
+    for (final id in localMatchIds) {
+      final match = await getMatchById(id);
+      if (match?.privacyLocalOnly == true) return true;
+    }
+    return false;
+  }
+
+  Future<void> blockDurableSyncItemForPrivacy(int id) async {
+    await updateSyncItemStatus(id, 'blocked', error: 'privacy_local_only');
+  }
 
   Future<int> updateMatchStatus(String matchId, String status) async {
     return transaction(() async {
@@ -864,6 +1033,12 @@ class AppDatabase extends _$AppDatabase {
     String? stateJson,
   }) async {
     await transaction(() async {
+      final privacyLocalOnly = await (select(matchesTable)
+                ..where((match) => match.id.equals(matchId)))
+              .map((match) => match.privacyLocalOnly)
+              .getSingleOrNull() ??
+          false;
+      final queueStatus = privacyLocalOnly ? 'blocked' : 'pending';
       final existing = await (select(syncQueueTable)
             ..where((item) =>
                 item.entityType.equals('delivery') &
@@ -877,15 +1052,17 @@ class AppDatabase extends _$AppDatabase {
       // Previous clients could start an upload without recording that claim
       // in SQLite. Even a pending legacy create can require a tombstone.
       if (existing != null) {
-        await (update(syncQueueTable)..where((item) => item.id.equals(existing.id))).write(
+        await (update(syncQueueTable)
+              ..where((item) => item.id.equals(existing.id)))
+            .write(
           SyncQueueTableCompanion(
             entityId: Value(eventId),
             operation: const Value('delete'),
             payloadJson: Value(tombstonePayloadJson),
-            status: const Value('pending'),
+            status: Value(queueStatus),
             attempts: const Value(0),
             nextRetryAt: const Value(null),
-            errorMessage: const Value(null),
+            errorMessage: Value(privacyLocalOnly ? 'privacy_local_only' : null),
             updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
           ),
         );
@@ -898,7 +1075,8 @@ class AppDatabase extends _$AppDatabase {
           eventId: Value(eventId),
           matchId: Value(matchId),
           payloadJson: Value(tombstonePayloadJson),
-          status: const Value('pending'),
+          status: Value(queueStatus),
+          errorMessage: Value(privacyLocalOnly ? 'privacy_local_only' : null),
           createdAt: Value(DateTime.now().millisecondsSinceEpoch),
           updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ));
@@ -1006,7 +1184,9 @@ class AppDatabase extends _$AppDatabase {
       }
       if (queueScoringCompletion) {
         await _queueNormalMatchCompletion(
-          matchId, endedAt, jsonDecode(stateJson) as Map<String, dynamic>,
+          matchId,
+          endedAt,
+          jsonDecode(stateJson) as Map<String, dynamic>,
         );
       }
     });
@@ -1049,21 +1229,22 @@ class AppDatabase extends _$AppDatabase {
 
   Future<List<int>> stageGuestBackupOperations(
     List<SyncQueueTableCompanion> operations,
-  ) => transaction(() async {
-    final ids = <int>[];
-    for (final operation in operations) {
-      final existing = await (select(syncQueueTable)
-            ..where((row) =>
-                row.entityType.equals(operation.entityType.value) &
-                row.entityId.equals(operation.entityId.value) &
-                row.operation.equals(operation.operation.value))
-            ..orderBy([(row) => OrderingTerm.desc(row.id)])
-            ..limit(1))
-          .getSingleOrNull();
-      ids.add(existing?.id ?? await into(syncQueueTable).insert(operation));
-    }
-    return ids;
-  });
+  ) =>
+      transaction(() async {
+        final ids = <int>[];
+        for (final operation in operations) {
+          final existing = await (select(syncQueueTable)
+                ..where((row) =>
+                    row.entityType.equals(operation.entityType.value) &
+                    row.entityId.equals(operation.entityId.value) &
+                    row.operation.equals(operation.operation.value))
+                ..orderBy([(row) => OrderingTerm.desc(row.id)])
+                ..limit(1))
+              .getSingleOrNull();
+          ids.add(existing?.id ?? await into(syncQueueTable).insert(operation));
+        }
+        return ids;
+      });
 
   Future<bool> areSyncOperationsComplete(List<int> ids) async {
     for (var start = 0; start < ids.length; start += 500) {
@@ -1072,7 +1253,8 @@ class AppDatabase extends _$AppDatabase {
                 row.id.isIn(ids.skip(start).take(500)) &
                 row.status.equals('synced')))
           .get();
-      if (count.length != ids.skip(start).take(500).toSet().length) return false;
+      if (count.length != ids.skip(start).take(500).toSet().length)
+        return false;
     }
     return true;
   }
@@ -1085,15 +1267,20 @@ class AppDatabase extends _$AppDatabase {
               t.status.equals('syncing') |
               t.status.equals('permanent_failure') |
               t.status.equals('blocked'))
-          ..orderBy([(t) => OrderingTerm.asc(t.priority), (t) => OrderingTerm.asc(t.createdAt)]))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.priority),
+            (t) => OrderingTerm.asc(t.createdAt)
+          ]))
         .get();
   }
 
   static Map<String, dynamic> manualMatchEndPayload(
     Map<String, dynamic> snapshot,
   ) {
-    final events = (snapshot['events'] as List).cast<Map<String, dynamic>>()
-        .where((event) => event['isReversed'] != true).toList()
+    final events = (snapshot['events'] as List)
+        .cast<Map<String, dynamic>>()
+        .where((event) => event['isReversed'] != true)
+        .toList()
       ..sort((a, b) =>
           (a['eventSequence'] as int).compareTo(b['eventSequence'] as int));
     return {
@@ -1119,6 +1306,12 @@ class AppDatabase extends _$AppDatabase {
     int? endedAt,
     Map<String, dynamic> snapshot,
   ) async {
+    final matchPrivacyLocalOnly = await (select(matchesTable)
+              ..where((match) => match.id.equals(matchId)))
+            .map((match) => match.privacyLocalOnly)
+            .getSingleOrNull() ??
+        false;
+    if (matchPrivacyLocalOnly) return 0;
     final result = snapshot['result'];
     if (endedAt == null ||
         snapshot['matchId'] != matchId ||
@@ -1144,7 +1337,11 @@ class AppDatabase extends _$AppDatabase {
     final teamB = (snapshot['teamB'] as Map?)?['id'];
     payload.addAll({
       'ended_manually': false,
-      'loser_team_id': winner == teamA ? teamB : winner == teamB ? teamA : null,
+      'loser_team_id': winner == teamA
+          ? teamB
+          : winner == teamB
+              ? teamA
+              : null,
       'result_type': result['isTie'] == true
           ? 'tie'
           : (result['winByWickets'] as int? ?? 0) > 0
@@ -1183,7 +1380,9 @@ class AppDatabase extends _$AppDatabase {
             final snapshot = jsonDecode(match.stateJson ?? '');
             if (snapshot is! Map<String, dynamic>) continue;
             recovered += await _queueNormalMatchCompletion(
-              match.id, match.endedAt, snapshot,
+              match.id,
+              match.endedAt,
+              snapshot,
             );
           } on FormatException {
             continue;
@@ -1206,32 +1405,37 @@ class AppDatabase extends _$AppDatabase {
         for (final item in candidates) {
           final match = await getMatchById(item.matchId);
           final endedAt = match?.endedAt;
-          if (match == null || !match.endedManually || endedAt == null ||
+          if (match == null ||
+              !match.endedManually ||
+              endedAt == null ||
               item.eventId != 'manual_end_${match.id}_$endedAt') continue;
           try {
             final audit = jsonDecode(item.payloadJson);
             final snapshot = jsonDecode(match.stateJson ?? '');
-            if (audit is! Map || audit['type'] != 'MATCH_ENDED_MANUALLY' ||
-                audit['eventId'] != item.eventId || audit['endedAt'] != endedAt ||
+            if (audit is! Map ||
+                audit['type'] != 'MATCH_ENDED_MANUALLY' ||
+                audit['eventId'] != item.eventId ||
+                audit['endedAt'] != endedAt ||
                 audit['matchId'] != match.id ||
                 snapshot is! Map<String, dynamic> ||
-                snapshot['matchId'] != match.id || snapshot['endedAt'] != endedAt ||
+                snapshot['matchId'] != match.id ||
+                snapshot['endedAt'] != endedAt ||
                 snapshot['status'] != match.status) continue;
             final payload = manualMatchEndPayload(snapshot);
             recovered += await (update(syncQueueTable)
                   ..where((row) => row.id.equals(item.id)))
                 .write(SyncQueueTableCompanion(
-                  entityType: const Value('match_end'),
-                  entityId: Value(item.eventId!),
-                  priority: const Value(9),
-                  dependencyEntityType: const Value('match'),
-                  dependencyEntityId: Value(match.id),
-                  payloadJson: Value(jsonEncode(payload)),
-                  status: const Value('pending'),
-                  errorMessage: const Value(null),
-                  attempts: const Value(0),
-                  nextRetryAt: const Value(null),
-                ));
+              entityType: const Value('match_end'),
+              entityId: Value(item.eventId!),
+              priority: const Value(9),
+              dependencyEntityType: const Value('match'),
+              dependencyEntityId: Value(match.id),
+              payloadJson: Value(jsonEncode(payload)),
+              status: const Value('pending'),
+              errorMessage: const Value(null),
+              attempts: const Value(0),
+              nextRetryAt: const Value(null),
+            ));
           } on FormatException {
             continue;
           } on TypeError {
@@ -1259,8 +1463,8 @@ class AppDatabase extends _$AppDatabase {
           final eventId = item.entityId.isEmpty ? item.eventId : item.entityId;
           if (eventId == null) continue;
           final event = await (select(deliveriesTable)
-                ..where((d) => d.eventId.equals(eventId) &
-                    d.matchId.equals(item.matchId)))
+                ..where((d) =>
+                    d.eventId.equals(eventId) & d.matchId.equals(item.matchId)))
               .getSingleOrNull();
           if (event == null || event.sequenceInOver <= 0) continue;
 
@@ -1313,7 +1517,9 @@ class AppDatabase extends _$AppDatabase {
           status: Value(status),
           attempts: attempts == null ? const Value.absent() : Value(attempts),
           nextRetryAt: Value(nextRetryAt),
-          lastAttemptAt: lastAttemptAt == null ? const Value.absent() : Value(lastAttemptAt),
+          lastAttemptAt: lastAttemptAt == null
+              ? const Value.absent()
+              : Value(lastAttemptAt),
           errorMessage: Value(error),
           updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),

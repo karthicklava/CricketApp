@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import '../../core/utils/phone_number_util.dart';
+import '../../core/privacy/player_identity_privacy.dart';
+import '../../core/services/analytics_service.dart';
+import '../../core/services/crashlytics_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../../main.dart';
 import '../../core/auth/auth_notifier.dart';
@@ -41,7 +44,8 @@ final guestBackupServiceProvider = Provider<GuestBackupService>((ref) {
   final syncManager = ref.watch(syncManagerProvider);
   final stores = ref.watch(scoringStoreScopeProvider);
   if (stores == null) return GuestBackupService(db, syncManager);
-  final owner = ref.watch(sharedPrefsProvider).getString(stores.guestBackupOwnerKey);
+  final owner =
+      ref.watch(sharedPrefsProvider).getString(stores.guestBackupOwnerKey);
   final uid = ref.watch(authNotifierProvider.select((state) => state.user?.id));
   final source = owner != null && owner == uid
       ? stores.databaseFor(ScoringStoreScope.guest)
@@ -82,6 +86,7 @@ class GuestBackupService {
   final AppDatabase? backupQueue;
   final SyncManager _syncManager;
   final GuestBackupRepository _repository;
+  int lastExcludedPrivateDataCount = 0;
 
   GuestBackupService(
     this._db,
@@ -111,12 +116,14 @@ class GuestBackupService {
           ? const Uuid().v5(Uuid.NAMESPACE_URL, '${matchId}_del_$eventId')
           : eventId;
 
-  static String cloudMatchUuidFor(String matchId) => matchId.startsWith('draft_')
-      ? const Uuid().v5(Uuid.NAMESPACE_URL, 'match_$matchId')
-      : matchId;
+  static String cloudMatchUuidFor(String matchId) =>
+      matchId.startsWith('draft_')
+          ? const Uuid().v5(Uuid.NAMESPACE_URL, 'match_$matchId')
+          : matchId;
 
   static String cloudInningsUuidFor(String matchUuid, int inningsNumber) {
-    return const Uuid().v5(Uuid.NAMESPACE_URL, '${matchUuid}_inn_$inningsNumber');
+    return const Uuid()
+        .v5(Uuid.NAMESPACE_URL, '${matchUuid}_inn_$inningsNumber');
   }
 
   /// Parses and validates the innings number (1 or 2) from local SQLite inningsId
@@ -180,7 +187,8 @@ class GuestBackupService {
             }
           }
         } catch (e) {
-          debugPrint('[TurfScore:GuestBackupService] Error parsing teamASquadJson: $e');
+          debugPrint(
+              '[TurfScore:GuestBackupService] Error parsing teamASquadJson: $e');
         }
       }
 
@@ -207,7 +215,8 @@ class GuestBackupService {
             }
           }
         } catch (e) {
-          debugPrint('[TurfScore:GuestBackupService] Error parsing teamBSquadJson: $e');
+          debugPrint(
+              '[TurfScore:GuestBackupService] Error parsing teamBSquadJson: $e');
         }
       }
     }
@@ -229,8 +238,92 @@ class GuestBackupService {
   }
 
   Future<bool> isEligibleForBackup(String firebaseUid) async {
-    final discovered = await discoverLocalGuestData();
+    final discovered = filterForCloudBackup(await discoverLocalGuestData());
     return discovered.totalCount > 1;
+  }
+
+  @visibleForTesting
+  DiscoveredGuestData filterForCloudBackup(DiscoveredGuestData data) {
+    final cloudEligiblePlayerIds = data.players
+        .where((player) =>
+            PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy))
+        .map((player) => player.id)
+        .toSet();
+    final referencedPlayerIds = <String>{
+      ...data.teamMembers.map((member) => member.playerId),
+      ...data.matchSquadMembers.map((member) => member.playerId),
+      for (final delivery in data.deliveries)
+        if (delivery.strikerId != null) delivery.strikerId!,
+      for (final delivery in data.deliveries)
+        if (delivery.nonStrikerId != null) delivery.nonStrikerId!,
+      for (final delivery in data.deliveries)
+        if (delivery.bowlerId != null) delivery.bowlerId!,
+      for (final delivery in data.deliveries)
+        if (delivery.dismissedPlayerId != null) delivery.dismissedPlayerId!,
+      for (final delivery in data.deliveries)
+        if (delivery.fielderId != null) delivery.fielderId!,
+    };
+    // A stale reference without a matching local player row cannot establish
+    // adult classification. Treat it as private and keep the related records
+    // local rather than allowing a dangling identity through backup.
+    final privatePlayerIds = referencedPlayerIds
+        .difference(cloudEligiblePlayerIds)
+        .union(data.players
+            .where((player) => !cloudEligiblePlayerIds.contains(player.id))
+            .map((player) => player.id)
+            .toSet());
+    final protectedTeamIds = data.teamMembers
+        .where((membership) => privatePlayerIds.contains(membership.playerId))
+        .map((membership) => membership.teamId)
+        .toSet();
+    final protectedMatchIds = <String>{
+      ...data.matches
+          .where((match) => match.privacyLocalOnly)
+          .map((match) => match.id),
+      ...data.matchSquadMembers
+          .where((member) => privatePlayerIds.contains(member.playerId))
+          .map((member) => member.matchId),
+      ...data.matches
+          .where((match) =>
+              protectedTeamIds.contains(match.teamAId) ||
+              protectedTeamIds.contains(match.teamBId))
+          .map((match) => match.id),
+    };
+
+    final players = data.players
+        .where((player) => !privatePlayerIds.contains(player.id))
+        .toList();
+    final teams = data.teams
+        .where((team) => !protectedTeamIds.contains(team.id))
+        .toList();
+    final teamMembers = data.teamMembers
+        .where((member) => !protectedTeamIds.contains(member.teamId))
+        .toList();
+    final matches = data.matches
+        .where((match) => !protectedMatchIds.contains(match.id))
+        .toList();
+    final matchIds = matches.map((match) => match.id).toSet();
+    final matchSquadMembers = data.matchSquadMembers
+        .where((member) => matchIds.contains(member.matchId))
+        .toList();
+    final deliveries = data.deliveries
+        .where((delivery) => matchIds.contains(delivery.matchId))
+        .toList();
+
+    lastExcludedPrivateDataCount = (data.players.length - players.length) +
+        (data.teams.length - teams.length) +
+        (data.teamMembers.length - teamMembers.length) +
+        (data.matches.length - matches.length) +
+        (data.matchSquadMembers.length - matchSquadMembers.length) +
+        (data.deliveries.length - deliveries.length);
+    return DiscoveredGuestData(
+      players: players,
+      teams: teams,
+      teamMembers: teamMembers,
+      matches: matches,
+      matchSquadMembers: matchSquadMembers,
+      deliveries: deliveries,
+    );
   }
 
   Future<bool> startGuestBackup(
@@ -238,9 +331,10 @@ class GuestBackupService {
     String? verifiedUserPhone,
     String? resolvedProfileId,
   }) async {
-    final discovered = await discoverLocalGuestData();
+    final discovered = filterForCloudBackup(await discoverLocalGuestData());
     if (discovered.totalCount == 0 &&
-        (backupQueue == null || (await _db.getDraftDeletionMarkers()).isEmpty)) {
+        (backupQueue == null ||
+            (await _db.getDraftDeletionMarkers()).isEmpty)) {
       return true;
     }
 
@@ -249,9 +343,11 @@ class GuestBackupService {
     if (profileId == null || profileId.isEmpty) return false;
 
     _repository.startBackup(firebaseUid, discovered.totalCount);
+    AnalyticsService.logBackupStarted(totalItems: discovered.totalCount);
     _syncManager.engine.resetNextRetryTimestamps();
 
-    final normalizedAuthPhone = PhoneNumberUtil.normalizeOptional(verifiedUserPhone);
+    final normalizedAuthPhone =
+        PhoneNumberUtil.normalizeOptional(verifiedUserPhone);
 
     final operations = <SyncQueueTableCompanion>[];
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -268,8 +364,11 @@ class GuestBackupService {
     }) {
       if (backupQueue == null) {
         _syncManager.enqueueOperation(
-          entityType: entityType, entityId: entityId, operation: operation,
-          matchId: matchId, payloadJson: payloadJson,
+          entityType: entityType,
+          entityId: entityId,
+          operation: operation,
+          matchId: matchId,
+          payloadJson: payloadJson,
           dependencyEntityType: dependencyEntityType,
           dependencyEntityId: dependencyEntityId,
         );
@@ -283,7 +382,9 @@ class GuestBackupService {
         operation: Value(operation),
         matchId: Value(matchId),
         payloadJson: Value(jsonEncode(payload)),
-        priority: Value(entityType == 'match_end' ? 9 : QueueCoalescer.getPriority(entityType)),
+        priority: Value(entityType == 'match_end'
+            ? 9
+            : QueueCoalescer.getPriority(entityType)),
         dependencyEntityType: Value(dependencyEntityType),
         dependencyEntityId: Value(dependencyEntityId),
         createdAt: Value(now),
@@ -346,11 +447,13 @@ class GuestBackupService {
 
     // 4. Team Members (Priority 4)
     for (final tm in discovered.teamMembers) {
-      final player = discovered.players.where((p) => p.id == tm.playerId).firstOrNull;
+      final player =
+          discovered.players.where((p) => p.id == tm.playerId).firstOrNull;
       final team = discovered.teams.where((t) => t.id == tm.teamId).firstOrNull;
       final roleInTeam = player?.role ?? 'allRounder';
       final isCaptain = (player?.isCaptain ?? false) ||
-          (team?.defaultCaptainId != null && team!.defaultCaptainId == tm.playerId);
+          (team?.defaultCaptainId != null &&
+              team!.defaultCaptainId == tm.playerId);
 
       enqueue(
         entityType: 'team_player',
@@ -380,7 +483,8 @@ class GuestBackupService {
             jsonDecode(m.stateJson!) as Map<String, dynamic>,
           );
         } catch (e) {
-          debugPrint('[TurfScore:GuestBackupService] Note: Could not parse stateJson for match ${m.id}: $e');
+          debugPrint(
+              '[TurfScore:GuestBackupService] Note: Could not parse stateJson for match ${m.id}: $e');
         }
       }
 
@@ -392,22 +496,29 @@ class GuestBackupService {
         if (m.tossDecision == 'BAT') {
           battingFirstTeamId = m.tossWinnerTeamId;
         } else if (m.tossDecision == 'BOWL') {
-          battingFirstTeamId = (m.tossWinnerTeamId == m.teamAId) ? m.teamBId : m.teamAId;
+          battingFirstTeamId =
+              (m.tossWinnerTeamId == m.teamAId) ? m.teamBId : m.teamAId;
         }
       }
 
-      final winnerTeamId = _normalizeUuid(parsedState?.result?.winnerTeamId ?? m.winnerTeamId);
-      final loserTeamId = _normalizeUuid(parsedState?.loserTeamId ?? m.loserTeamId);
+      final winnerTeamId =
+          _normalizeUuid(parsedState?.result?.winnerTeamId ?? m.winnerTeamId);
+      final loserTeamId =
+          _normalizeUuid(parsedState?.loserTeamId ?? m.loserTeamId);
       final resultType = parsedState?.resultType ?? m.resultType;
-      final resultText = parsedState?.result?.resultString ?? parsedState?.manualResultText ?? m.resultText;
+      final resultText = parsedState?.result?.resultString ??
+          parsedState?.manualResultText ??
+          m.resultText;
 
       final matchDate = (m.scheduledAt > 0)
-          ? DateTime.fromMillisecondsSinceEpoch(m.scheduledAt, isUtc: true).toIso8601String()
+          ? DateTime.fromMillisecondsSinceEpoch(m.scheduledAt, isUtc: true)
+              .toIso8601String()
           : null;
 
       final endedAtMs = parsedState?.endedAt ?? m.endedAt;
       final endedAt = (endedAtMs != null && endedAtMs > 0)
-          ? DateTime.fromMillisecondsSinceEpoch(endedAtMs, isUtc: true).toIso8601String()
+          ? DateTime.fromMillisecondsSinceEpoch(endedAtMs, isUtc: true)
+              .toIso8601String()
           : null;
 
       final endedManually = parsedState?.endedManually ?? m.endedManually;
@@ -507,7 +618,9 @@ class GuestBackupService {
         }
 
         final matchDeliveries = discovered.deliveries
-            .where((d) => d.matchId == m.id && parseInningsNumber(d.inningsId, d.matchId) == innNum)
+            .where((d) =>
+                d.matchId == m.id &&
+                parseInningsNumber(d.inningsId, d.matchId) == innNum)
             .toList();
 
         String battingTeamId;
@@ -539,8 +652,14 @@ class GuestBackupService {
           final remainingBalls = totalBalls % ballsPerOver;
           totalOvers = double.parse('$completedOvers.$remainingBalls');
         } else {
-          totalRuns = matchDeliveries.fold(0, (sum, d) => sum + d.runsBatter + d.extrasRuns);
-          totalWickets = matchDeliveries.where((d) => d.wicketType != null && d.wicketType!.isNotEmpty && d.wicketType != 'none').length;
+          totalRuns = matchDeliveries.fold(
+              0, (sum, d) => sum + d.runsBatter + d.extrasRuns);
+          totalWickets = matchDeliveries
+              .where((d) =>
+                  d.wicketType != null &&
+                  d.wicketType!.isNotEmpty &&
+                  d.wicketType != 'none')
+              .length;
           totalBalls = matchDeliveries.where((d) => d.isLegal).length;
           final ballsPerOver = m.ballsPerOver ?? 6;
           final completedOvers = totalBalls ~/ ballsPerOver;
@@ -579,11 +698,14 @@ class GuestBackupService {
     for (final sm in discovered.matchSquadMembers) {
       final parentMatchUuid = cloudMatchUuidFor(sm.matchId);
 
-      final parentMatch = discovered.matches.where((m) => m.id == sm.matchId).firstOrNull;
+      final parentMatch =
+          discovered.matches.where((m) => m.id == sm.matchId).firstOrNull;
       final isCaptain = parentMatch != null &&
-          (sm.playerId == parentMatch.teamACaptainId || sm.playerId == parentMatch.teamBCaptainId);
+          (sm.playerId == parentMatch.teamACaptainId ||
+              sm.playerId == parentMatch.teamBCaptainId);
       final isWicketKeeper = parentMatch != null &&
-          (sm.playerId == parentMatch.teamAWicketkeeperId || sm.playerId == parentMatch.teamBWicketkeeperId);
+          (sm.playerId == parentMatch.teamAWicketkeeperId ||
+              sm.playerId == parentMatch.teamBWicketkeeperId);
 
       enqueue(
         entityType: 'match_player',
@@ -609,15 +731,19 @@ class GuestBackupService {
 
       final inningsNumber = parseInningsNumber(d.inningsId, d.matchId);
       if (inningsNumber == null) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=innings_id reason="Cannot parse innings number from localInningsId=${d.inningsId} for match=${d.matchId}"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=innings_id reason="Cannot parse innings number from localInningsId=${d.inningsId} for match=${d.matchId}"');
         continue;
       }
 
-      final cloudInningsId = cloudInningsUuidFor(parentMatchUuid, inningsNumber);
+      final cloudInningsId =
+          cloudInningsUuidFor(parentMatchUuid, inningsNumber);
 
-      debugPrint('[TurfScore][DELIVERY_ID_MAPPING] deliveryId=$delId localMatchId=${d.matchId} cloudMatchId=$parentMatchUuid localInningsId=${d.inningsId} inningsNumber=$inningsNumber cloudInningsId=$cloudInningsId');
+      debugPrint(
+          '[TurfScore][DELIVERY_ID_MAPPING] deliveryId=$delId localMatchId=${d.matchId} cloudMatchId=$parentMatchUuid localInningsId=${d.inningsId} inningsNumber=$inningsNumber cloudInningsId=$cloudInningsId');
 
-      final dismissedPlayerId = (d.dismissedPlayerId != null && d.dismissedPlayerId!.trim().isNotEmpty)
+      final dismissedPlayerId = (d.dismissedPlayerId != null &&
+              d.dismissedPlayerId!.trim().isNotEmpty)
           ? d.dismissedPlayerId!.trim()
           : null;
       final fielderId = (d.fielderId != null && d.fielderId!.trim().isNotEmpty)
@@ -625,28 +751,36 @@ class GuestBackupService {
           : null;
 
       if (!_isValidUuid(delId)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=id reason="Invalid UUID: $delId"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=id reason="Invalid UUID: $delId"');
       }
       if (!_isValidUuid(parentMatchUuid)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=match_id reason="Invalid UUID: $parentMatchUuid"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=match_id reason="Invalid UUID: $parentMatchUuid"');
       }
       if (!_isValidUuid(cloudInningsId)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=innings_id reason="Invalid UUID: $cloudInningsId"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=innings_id reason="Invalid UUID: $cloudInningsId"');
       }
       if (!_isValidUuid(d.strikerId)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=striker_id reason="Invalid UUID: ${d.strikerId}"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=striker_id reason="Invalid UUID: ${d.strikerId}"');
       }
       if (!_isValidUuid(d.nonStrikerId)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=non_striker_id reason="Invalid UUID: ${d.nonStrikerId}"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=non_striker_id reason="Invalid UUID: ${d.nonStrikerId}"');
       }
       if (!_isValidUuid(d.bowlerId)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=bowler_id reason="Invalid UUID: ${d.bowlerId}"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=bowler_id reason="Invalid UUID: ${d.bowlerId}"');
       }
       if (dismissedPlayerId != null && !_isValidUuid(dismissedPlayerId)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=dismissed_player_id reason="Invalid UUID: $dismissedPlayerId"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=dismissed_player_id reason="Invalid UUID: $dismissedPlayerId"');
       }
       if (fielderId != null && !_isValidUuid(fielderId)) {
-        debugPrint('[TurfScore][DELIVERY_PAYLOAD_INVALID] field=fielder_id reason="Invalid UUID: $fielderId"');
+        debugPrint(
+            '[TurfScore][DELIVERY_PAYLOAD_INVALID] field=fielder_id reason="Invalid UUID: $fielderId"');
       }
 
       enqueue(
@@ -703,8 +837,27 @@ class GuestBackupService {
     final queuedIds = queue == null
         ? <int>[]
         : await queue.stageGuestBackupOperations(operations);
-    await _syncManager.triggerSync(reason: 'guest_backup_enqueued');
-    if (queue == null) return true;
-    return !incomplete && await queue.areSyncOperationsComplete(queuedIds);
+    try {
+      await _syncManager.triggerSync(reason: 'guest_backup_enqueued');
+      if (queue == null) {
+        AnalyticsService.logBackupCompleted(
+            entitiesCount: discovered.totalCount);
+        return true;
+      }
+      final allComplete =
+          !incomplete && await queue.areSyncOperationsComplete(queuedIds);
+      if (allComplete) {
+        AnalyticsService.logBackupCompleted(
+            entitiesCount: discovered.totalCount);
+      } else {
+        AnalyticsService.logBackupFailed(failureReason: 'backup_error');
+      }
+      return allComplete;
+    } catch (e, stack) {
+      AnalyticsService.logBackupFailed(failureReason: e.toString());
+      CrashlyticsService.recordCloudBackupError(e, stack,
+          stage: 'guest_backup');
+      rethrow;
+    }
   }
 }

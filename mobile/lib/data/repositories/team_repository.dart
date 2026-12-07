@@ -13,6 +13,7 @@ import '../../core/auth/auth_repository.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/analytics_service.dart';
 import '../../core/utils/phone_number_util.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 
 final teamRepositoryProvider = Provider<TeamRepository>((ref) {
   final db = ref.watch(databaseProvider);
@@ -33,6 +34,7 @@ final activeTeamsStreamProvider = StreamProvider<List<TeamsTableData>>((ref) {
   final repository = ref.watch(teamRepositoryProvider);
   return repository.watchActiveTeams();
 });
+
 class AddCurrentUserToTeamResult {
   final bool success;
   final bool alreadyAdded;
@@ -170,18 +172,24 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     required String bowlingStyle,
     String? jerseyNumber,
     String? phone,
+    String identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown,
     bool isCaptain = false,
     bool isWicketKeeper = false,
   }) async {
     final playerId = _uuid.v4();
+    final isAdult = PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
     await _db.createPlayer(PlayersTableCompanion(
       id: Value(playerId),
-      name: Value(name.trim()),
+      name: Value(isAdult
+          ? name.trim()
+          : PlayerIdentityPrivacy.localLabel(
+              DateTime.now().microsecondsSinceEpoch % 100000)),
+      identityPrivacy: Value(identityPrivacy),
       role: Value(role),
       battingStyle: Value(battingStyle),
       bowlingStyle: Value(bowlingStyle),
-      jerseyNumber: Value(jerseyNumber?.trim()),
-      phone: Value(phone?.trim()),
+      jerseyNumber: Value(isAdult ? jerseyNumber?.trim() : null),
+      phone: Value(isAdult ? phone?.trim() : null),
       isCaptain: Value(isCaptain),
       isWicketKeeper: Value(isWicketKeeper),
       createdAt: Value(DateTime.now().millisecondsSinceEpoch),
@@ -204,7 +212,7 @@ profileId=${fbUser?.uid ?? 'guest'}''');
 
     AnalyticsService.logPlayerAdded(role: role);
 
-    if (fbUser != null && _syncManager != null) {
+    if (fbUser != null && _syncManager != null && isAdult) {
       final profileId = await SupabaseService.resolveCurrentProfileId();
       final normalizedPhone = PhoneNumberUtil.normalizeOptional(phone);
 
@@ -255,22 +263,24 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     required PlayersTableData player,
     bool isCaptain = false,
     bool isWicketKeeper = false,
+    String identityPrivacy = PlayerIdentityPrivacy.unclassified,
   }) async {
     // 1. Ensure player exists locally in SQLite
     await _db.into(_db.playersTable).insertOnConflictUpdate(
-      PlayersTableCompanion(
-        id: Value(player.id),
-        name: Value(player.name),
-        role: Value(player.role),
-        battingStyle: Value(player.battingStyle),
-        bowlingStyle: Value(player.bowlingStyle),
-        jerseyNumber: Value(player.jerseyNumber),
-        phone: Value(player.phone),
-        isCaptain: Value(isCaptain),
-        isWicketKeeper: Value(isWicketKeeper),
-        createdAt: Value(player.createdAt),
-      ),
-    );
+          PlayersTableCompanion(
+            id: Value(player.id),
+            name: Value(player.name),
+            role: Value(player.role),
+            battingStyle: Value(player.battingStyle),
+            bowlingStyle: Value(player.bowlingStyle),
+            jerseyNumber: Value(player.jerseyNumber),
+            phone: Value(player.phone),
+            identityPrivacy: Value(identityPrivacy),
+            isCaptain: Value(isCaptain),
+            isWicketKeeper: Value(isWicketKeeper),
+            createdAt: Value(player.createdAt),
+          ),
+        );
 
     // 2. Add to team members
     await _db.addPlayerToTeam(teamId, player.id);
@@ -290,8 +300,10 @@ playerId=${player.id}
 operation=create
 profileId=${fbUser?.uid ?? 'guest'}''');
 
-    // 3. Enqueue team_player operation to Supabase if authenticated
-    if (fbUser != null && _syncManager != null) {
+    // 3. Enqueue team_player operation only for an explicitly adult record.
+    if (fbUser != null &&
+        _syncManager != null &&
+        PlayerIdentityPrivacy.isCloudEligible(identityPrivacy)) {
       final teamPlayerPayloadJson = jsonEncode({
         'team_id': teamId,
         'player_id': player.id,
@@ -320,18 +332,25 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       fbUser = FirebaseAuth.instance.currentUser;
     } catch (_) {}
 
-    final rawPhone = fbUser?.phoneNumber ?? _prefs?.getString(AuthRepository.keyUserPhone);
+    final rawPhone =
+        fbUser?.phoneNumber ?? _prefs?.getString(AuthRepository.keyUserPhone);
     final normalizedPhone = PhoneNumberUtil.normalizeOptional(rawPhone);
-    final userDisplayName = fbUser?.displayName ?? _prefs?.getString(AuthRepository.keyUserDisplayName);
-    final isAuthMode = _prefs?.getString(AuthRepository.keyUserMode) == 'authenticated' || fbUser != null;
+    final userDisplayName = fbUser?.displayName ??
+        _prefs?.getString(AuthRepository.keyUserDisplayName);
+    final isAuthMode =
+        _prefs?.getString(AuthRepository.keyUserMode) == 'authenticated' ||
+            fbUser != null;
 
     // 1. Search local SQLite by normalized phone or displayName
     final allPlayers = await _db.getAllPlayers();
     if (normalizedPhone != null && normalizedPhone.isNotEmpty) {
       final localMatch = allPlayers.cast<PlayersTableData?>().firstWhere(
-        (p) => p != null && p.phone != null && PhoneNumberUtil.normalizeOptional(p.phone) == normalizedPhone,
-        orElse: () => null,
-      );
+            (p) =>
+                p != null &&
+                p.phone != null &&
+                PhoneNumberUtil.normalizeOptional(p.phone) == normalizedPhone,
+            orElse: () => null,
+          );
       if (localMatch != null) return localMatch;
     }
 
@@ -351,48 +370,59 @@ profileId=${fbUser?.uid ?? 'guest'}''');
             final pId = cloudPlayerRes['id'] as String;
             final canonicalData = PlayersTableData(
               id: pId,
-              name: cloudPlayerRes['display_name'] as String? ?? userDisplayName ?? 'TurfScore Player',
-              phone: cloudPlayerRes['phone_normalized'] as String? ?? normalizedPhone,
+              name: cloudPlayerRes['display_name'] as String? ??
+                  userDisplayName ??
+                  'TurfScore Player',
+              phone: cloudPlayerRes['phone_normalized'] as String? ??
+                  normalizedPhone,
               role: cloudPlayerRes['role'] as String? ?? 'allRounder',
-              battingStyle: cloudPlayerRes['batting_style'] as String? ?? 'rightHanded',
-              bowlingStyle: cloudPlayerRes['bowling_style'] as String? ?? 'notSet',
+              battingStyle:
+                  cloudPlayerRes['batting_style'] as String? ?? 'rightHanded',
+              bowlingStyle:
+                  cloudPlayerRes['bowling_style'] as String? ?? 'notSet',
               jerseyNumber: cloudPlayerRes['jersey_number'] as String?,
               isCaptain: false,
               isWicketKeeper: false,
+              identityPrivacy: 'unknown',
               createdAt: DateTime.now().millisecondsSinceEpoch,
               syncStatus: 'synced',
             );
 
             await _db.into(_db.playersTable).insertOnConflictUpdate(
-              PlayersTableCompanion(
-                id: Value(canonicalData.id),
-                name: Value(canonicalData.name),
-                phone: Value(canonicalData.phone),
-                role: Value(canonicalData.role),
-                battingStyle: Value(canonicalData.battingStyle),
-                bowlingStyle: Value(canonicalData.bowlingStyle),
-                jerseyNumber: Value(canonicalData.jerseyNumber),
-                createdAt: Value(canonicalData.createdAt),
-                syncStatus: const Value('synced'),
-              ),
-            );
+                  PlayersTableCompanion(
+                    id: Value(canonicalData.id),
+                    name: Value(canonicalData.name),
+                    phone: Value(canonicalData.phone),
+                    role: Value(canonicalData.role),
+                    battingStyle: Value(canonicalData.battingStyle),
+                    bowlingStyle: Value(canonicalData.bowlingStyle),
+                    jerseyNumber: Value(canonicalData.jerseyNumber),
+                    createdAt: Value(canonicalData.createdAt),
+                    syncStatus: const Value('synced'),
+                  ),
+                );
             return canonicalData;
           }
         }
       } catch (e) {
-        debugPrint('[TurfScore:TeamRepo] Cloud canonical player query warning: $e');
+        debugPrint(
+            '[TurfScore:TeamRepo] Cloud canonical player query warning: $e');
       }
     }
 
     // 3. Fallback: if user is authenticated with a display name, return/create local player record
-    if (isAuthMode && userDisplayName != null && userDisplayName.trim().isNotEmpty) {
+    if (isAuthMode &&
+        userDisplayName != null &&
+        userDisplayName.trim().isNotEmpty) {
       final name = userDisplayName.trim();
       if (name != 'Guest User' && name != 'Guest Scorer') {
         // Check if a player with this name exists locally
         final existingByName = allPlayers.cast<PlayersTableData?>().firstWhere(
-          (p) => p != null && p.name.trim().toLowerCase() == name.toLowerCase(),
-          orElse: () => null,
-        );
+              (p) =>
+                  p != null &&
+                  p.name.trim().toLowerCase() == name.toLowerCase(),
+              orElse: () => null,
+            );
         if (existingByName != null) return existingByName;
 
         final newCanonicalId = _uuid.v4();
@@ -406,22 +436,23 @@ profileId=${fbUser?.uid ?? 'guest'}''');
           jerseyNumber: null,
           isCaptain: false,
           isWicketKeeper: false,
+          identityPrivacy: 'unknown',
           createdAt: DateTime.now().millisecondsSinceEpoch,
           syncStatus: 'localOnly',
         );
 
         await _db.into(_db.playersTable).insertOnConflictUpdate(
-          PlayersTableCompanion(
-            id: Value(newPlayer.id),
-            name: Value(newPlayer.name),
-            phone: Value(newPlayer.phone),
-            role: Value(newPlayer.role),
-            battingStyle: Value(newPlayer.battingStyle),
-            bowlingStyle: Value(newPlayer.bowlingStyle),
-            jerseyNumber: Value(newPlayer.jerseyNumber),
-            createdAt: Value(newPlayer.createdAt),
-          ),
-        );
+              PlayersTableCompanion(
+                id: Value(newPlayer.id),
+                name: Value(newPlayer.name),
+                phone: Value(newPlayer.phone),
+                role: Value(newPlayer.role),
+                battingStyle: Value(newPlayer.battingStyle),
+                bowlingStyle: Value(newPlayer.bowlingStyle),
+                jerseyNumber: Value(newPlayer.jerseyNumber),
+                createdAt: Value(newPlayer.createdAt),
+              ),
+            );
         return newPlayer;
       }
     }
@@ -439,7 +470,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     if (player == null) {
       return const AddCurrentUserToTeamResult(
         success: false,
-        errorMessage: 'Unable to resolve your TurfScore profile. Please check login status.',
+        errorMessage:
+            'Unable to resolve your TurfScore profile. Please check login status.',
       );
     }
 
@@ -476,6 +508,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     bool addToPermanentTeam = true,
     required String teamId,
     bool isWicketKeeper = false,
+    required String matchId,
+    String identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown,
   }) async {
     final roster = await _db.getTeamPlayers(teamId);
     final normalizedName = name.trim().toLowerCase();
@@ -490,26 +524,33 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       throw StateError('Jersey number $normalizedJersey is already in use.');
     }
     final playerId = _uuid.v4();
+    final isAdult = PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
+    final safeName = isAdult
+        ? name.trim()
+        : PlayerIdentityPrivacy.localLabel(
+            DateTime.now().microsecondsSinceEpoch % 100000);
     await _db.createPlayer(PlayersTableCompanion(
       id: Value(playerId),
-      name: Value(name.trim()),
+      name: Value(safeName),
+      identityPrivacy: Value(identityPrivacy),
       role: Value(role),
       battingStyle: Value(battingStyle),
       bowlingStyle: Value(bowlingStyle),
-      jerseyNumber: Value(normalizedJersey),
+      jerseyNumber: Value(isAdult ? normalizedJersey : null),
       isWicketKeeper: Value(isWicketKeeper),
       createdAt: Value(DateTime.now().millisecondsSinceEpoch),
     ));
     if (addToPermanentTeam) {
       await _db.addPlayerToTeam(teamId, playerId);
     }
+    if (!isAdult) await _db.markMatchPrivacyLocalOnly(matchId);
 
     User? fbUser;
     try {
       fbUser = FirebaseAuth.instance.currentUser;
     } catch (_) {}
 
-    if (fbUser != null && _syncManager != null) {
+    if (fbUser != null && _syncManager != null && isAdult) {
       final profileId = await SupabaseService.resolveCurrentProfileId();
       final playerPayloadJson = jsonEncode({
         'id': playerId,
@@ -565,13 +606,15 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     String? phone,
     bool isCaptain = false,
     bool isWicketKeeper = false,
+    required String identityPrivacy,
   }) async {
     final existingPlayer = await _db.getPlayerById(playerId);
     final isRegistered = existingPlayer != null &&
         existingPlayer.phone != null &&
         existingPlayer.phone!.isNotEmpty;
 
-    if (isRegistered && existingPlayer.name != name.trim()) {
+    final isAdult = PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
+    if (isRegistered && isAdult && existingPlayer.name != name.trim()) {
       throw StateError(
           'Canonical registered player name is permanent and cannot be modified.');
     }
@@ -580,15 +623,23 @@ profileId=${fbUser?.uid ?? 'guest'}''');
 
     await _db.updatePlayer(PlayersTableCompanion(
       id: Value(playerId),
-      name: Value(finalName),
+      name: Value(isAdult
+          ? finalName
+          : (existingPlayer?.identityPrivacy ==
+                  PlayerIdentityPrivacy.youthOrUnknown
+              ? existingPlayer!.name
+              : PlayerIdentityPrivacy.localLabel(
+                  DateTime.now().microsecondsSinceEpoch % 100000))),
+      identityPrivacy: Value(identityPrivacy),
       role: Value(role),
       battingStyle: Value(battingStyle),
       bowlingStyle: Value(bowlingStyle),
-      jerseyNumber: Value(jerseyNumber?.trim()),
-      phone: Value(phone?.trim() ?? existingPlayer?.phone),
+      jerseyNumber: Value(isAdult ? jerseyNumber?.trim() : null),
+      phone: Value(isAdult ? (phone?.trim() ?? existingPlayer?.phone) : null),
       isCaptain: Value(isCaptain),
       isWicketKeeper: Value(isWicketKeeper),
-      createdAt: Value(existingPlayer?.createdAt ?? DateTime.now().millisecondsSinceEpoch),
+      createdAt: Value(
+          existingPlayer?.createdAt ?? DateTime.now().millisecondsSinceEpoch),
     ));
     if (isCaptain) {
       if (teamId == null) {

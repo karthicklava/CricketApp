@@ -18,24 +18,26 @@ void main() {
   });
 
   group('Recent Matches Section Tests', () {
-    test('database watchRecentMatches returns matches sorted newest first by endedAt / createdAt', () async {
+    test(
+        'database watchRecentMatches returns matches sorted newest first by endedAt / createdAt',
+        () async {
       final now = DateTime.now().millisecondsSinceEpoch;
 
       // Insert 5 completed matches with different endedAt timestamps
       for (int i = 1; i <= 5; i++) {
         await db.into(db.matchesTable).insert(MatchesTableCompanion(
-          id: Value('completed_$i'),
-          matchName: Value('Match $i'),
-          teamAId: Value('team_a'),
-          teamBId: Value('team_b'),
-          format: Value('t20'),
-          scheduledAt: Value(now + (i * 1000)),
-          createdAt: Value(now + (i * 1000)),
-          updatedAt: Value(now + (i * 1000)),
-          endedAt: Value(now + (i * 1000)),
-          status: Value('completed'),
-          currentScorerDeviceId: Value('device_1'),
-        ));
+              id: Value('completed_$i'),
+              matchName: Value('Match $i'),
+              teamAId: Value('team_a'),
+              teamBId: Value('team_b'),
+              format: Value('t20'),
+              scheduledAt: Value(now + (i * 1000)),
+              createdAt: Value(now + (i * 1000)),
+              updatedAt: Value(now + (i * 1000)),
+              endedAt: Value(now + (i * 1000)),
+              status: Value('completed'),
+              currentScorerDeviceId: Value('device_1'),
+            ));
       }
 
       final recent = await db.getRecentMatches();
@@ -64,6 +66,7 @@ void main() {
           currentScorerDeviceId: 'dev_1',
           version: 1,
           syncStatus: 'localOnly',
+          privacyLocalOnly: false,
           endedManually: false,
         ));
       }
@@ -103,6 +106,7 @@ void main() {
           currentScorerDeviceId: 'dev_1',
           version: 1,
           syncStatus: 'localOnly',
+          privacyLocalOnly: false,
           endedManually: false,
         ));
       }

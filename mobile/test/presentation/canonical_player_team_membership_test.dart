@@ -8,7 +8,8 @@ import 'package:cricket_scorer/core/utils/phone_number_util.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Immutable Canonical Player Identity & Multi-Team Membership Tests', () {
+  group('Immutable Canonical Player Identity & Multi-Team Membership Tests',
+      () {
     late AppDatabase db;
     late TeamRepository repo;
 
@@ -21,7 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('TEST 1: First onboarding establishes profile and canonical player', () async {
+    test('TEST 1: First onboarding establishes profile and canonical player',
+        () async {
       const canonicalPlayerId = 'canonical_karthick_100';
       const canonicalName = 'Karthick';
       const phone = '+919876543210';
@@ -35,12 +37,15 @@ void main() {
         phone: phone,
         isCaptain: true,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
 
-      final teamId = await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
-      await repo.linkExistingPlayerToTeam(teamId: teamId, player: canonicalPlayer);
+      final teamId =
+          await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamId, player: canonicalPlayer);
 
       final allPlayers = await db.getAllPlayers();
       expect(allPlayers.length, equals(1));
@@ -48,12 +53,15 @@ void main() {
       expect(allPlayers.first.name, equals('Karthick'));
     });
 
-    test('TEST 2: Attempting to edit canonical registered player name is rejected by local repository', () async {
+    test(
+        'TEST 2: Attempting to edit canonical registered player name is rejected by local repository',
+        () async {
       const canonicalPlayerId = 'canonical_karthick_100';
       const canonicalName = 'Karthick';
       const phone = '+919876543210';
 
-      final teamId = await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
+      final teamId =
+          await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
       final canonicalPlayer = PlayersTableData(
         id: canonicalPlayerId,
         name: canonicalName,
@@ -63,11 +71,13 @@ void main() {
         phone: phone,
         isCaptain: false,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
 
-      await repo.linkExistingPlayerToTeam(teamId: teamId, player: canonicalPlayer);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamId, player: canonicalPlayer);
 
       // Attempt to change name to 'SamKarthick'
       expect(
@@ -78,6 +88,7 @@ void main() {
           role: 'batter',
           battingStyle: 'rightHand',
           bowlingStyle: 'none',
+          identityPrivacy: 'adult',
         ),
         throwsA(isA<StateError>()),
       );
@@ -87,7 +98,8 @@ void main() {
       expect(playerInDb?.name, equals('Karthick'));
     });
 
-    test('TEST 3: Database trigger rule - immutable canonical player identity', () {
+    test('TEST 3: Database trigger rule - immutable canonical player identity',
+        () {
       // Simulating the Postgres trigger logic
       bool checkPostgresImmutabilityTrigger({
         required String? oldClaimedProfileId,
@@ -99,7 +111,8 @@ void main() {
             oldDisplayName != 'TurfScore Player' &&
             oldDisplayName != 'Guest Scorer' &&
             oldDisplayName != newDisplayName) {
-          throw Exception('Canonical registered player name is permanent and cannot be modified');
+          throw Exception(
+              'Canonical registered player name is permanent and cannot be modified');
         }
         return true;
       }
@@ -130,7 +143,8 @@ void main() {
       const canonicalName = 'Karthick';
       const phone = '+919876543210';
 
-      final teamId = await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
+      final teamId =
+          await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
       final canonicalPlayer = PlayersTableData(
         id: canonicalPlayerId,
         name: canonicalName,
@@ -140,11 +154,13 @@ void main() {
         phone: phone,
         isCaptain: false,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
 
-      await repo.linkExistingPlayerToTeam(teamId: teamId, player: canonicalPlayer);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamId, player: canonicalPlayer);
 
       // Change role from 'batter' to 'allRounder'
       await repo.updatePlayer(
@@ -154,6 +170,7 @@ void main() {
         role: 'allRounder',
         battingStyle: 'rightHand',
         bowlingStyle: 'rightArmFast',
+        identityPrivacy: 'adult',
       );
 
       final updated = await db.getPlayerById(canonicalPlayerId);
@@ -162,12 +179,14 @@ void main() {
       expect(updated?.bowlingStyle, equals('rightArmFast'));
     });
 
-    test('TEST 5: Batting hand can change while name remains immutable', () async {
+    test('TEST 5: Batting hand can change while name remains immutable',
+        () async {
       const canonicalPlayerId = 'canonical_karthick_100';
       const canonicalName = 'Karthick';
       const phone = '+919876543210';
 
-      final teamId = await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
+      final teamId =
+          await repo.createTeam(name: 'Super Kings', shortName: 'CSK');
       final canonicalPlayer = PlayersTableData(
         id: canonicalPlayerId,
         name: canonicalName,
@@ -177,11 +196,13 @@ void main() {
         phone: phone,
         isCaptain: false,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
 
-      await repo.linkExistingPlayerToTeam(teamId: teamId, player: canonicalPlayer);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamId, player: canonicalPlayer);
 
       // Change batting hand from 'rightHand' to 'leftHand'
       await repo.updatePlayer(
@@ -191,6 +212,7 @@ void main() {
         role: 'batter',
         battingStyle: 'leftHand',
         bowlingStyle: 'none',
+        identityPrivacy: 'adult',
       );
 
       final updated = await db.getPlayerById(canonicalPlayerId);
@@ -198,7 +220,9 @@ void main() {
       expect(updated?.battingStyle, equals('leftHand'));
     });
 
-    test('TEST 6: Single canonical player can belong to Team A, Team B, Team C with 1 player row and 3 memberships', () async {
+    test(
+        'TEST 6: Single canonical player can belong to Team A, Team B, Team C with 1 player row and 3 memberships',
+        () async {
       final teamAId = await repo.createTeam(name: 'Team A', shortName: 'TA');
       final teamBId = await repo.createTeam(name: 'Team B', shortName: 'TB');
       final teamCId = await repo.createTeam(name: 'Team C', shortName: 'TC');
@@ -213,13 +237,17 @@ void main() {
         phone: '+919876543210',
         isCaptain: true,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
 
-      await repo.linkExistingPlayerToTeam(teamId: teamAId, player: canonicalPlayer, isCaptain: true);
-      await repo.linkExistingPlayerToTeam(teamId: teamBId, player: canonicalPlayer, isCaptain: false);
-      await repo.linkExistingPlayerToTeam(teamId: teamCId, player: canonicalPlayer, isCaptain: false);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamAId, player: canonicalPlayer, isCaptain: true);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamBId, player: canonicalPlayer, isCaptain: false);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamCId, player: canonicalPlayer, isCaptain: false);
 
       final allPlayers = await db.getAllPlayers();
       expect(allPlayers.length, equals(1));
@@ -235,7 +263,9 @@ void main() {
       expect(rosterC.length, equals(1));
     });
 
-    test('TEST 7: Phone search returns canonical player and reuses player ID across teams without duplication', () async {
+    test(
+        'TEST 7: Phone search returns canonical player and reuses player ID across teams without duplication',
+        () async {
       final phone = PhoneNumberUtil.normalize('9876543210');
       expect(phone, equals('+919876543210'));
 
@@ -249,6 +279,7 @@ void main() {
         phone: phone,
         isCaptain: false,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
@@ -256,14 +287,18 @@ void main() {
       final teamAId = await repo.createTeam(name: 'Team A', shortName: 'TA');
       final teamBId = await repo.createTeam(name: 'Team B', shortName: 'TB');
 
-      await repo.linkExistingPlayerToTeam(teamId: teamAId, player: canonicalPlayer);
-      await repo.linkExistingPlayerToTeam(teamId: teamBId, player: canonicalPlayer);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamAId, player: canonicalPlayer);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamBId, player: canonicalPlayer);
 
       final allPlayers = await db.getAllPlayers();
       expect(allPlayers.length, equals(1));
     });
 
-    test('TEST 8 & 9 & 10: App data clear / second device restores same canonical player ID and name', () async {
+    test(
+        'TEST 8 & 9 & 10: App data clear / second device restores same canonical player ID and name',
+        () async {
       // Simulate fresh local database on second device
       final deviceBDatabase = AppDatabase.forTesting(NativeDatabase.memory());
       final deviceBRepo = TeamRepository(deviceBDatabase);
@@ -273,20 +308,22 @@ void main() {
 
       // Cloud restore inserts the canonical player
       await deviceBDatabase.into(deviceBDatabase.playersTable).insert(
-        PlayersTableCompanion(
-          id: const drift.Value(canonicalPlayerId),
-          name: const drift.Value(canonicalName),
-          role: const drift.Value('allRounder'),
-          battingStyle: const drift.Value('rightHand'),
-          bowlingStyle: const drift.Value('rightArmFast'),
-          phone: const drift.Value('+919876543210'),
-          createdAt: drift.Value(DateTime.now().millisecondsSinceEpoch),
-          syncStatus: const drift.Value('synced'),
-        ),
-      );
+            PlayersTableCompanion(
+              id: const drift.Value(canonicalPlayerId),
+              name: const drift.Value(canonicalName),
+              role: const drift.Value('allRounder'),
+              battingStyle: const drift.Value('rightHand'),
+              bowlingStyle: const drift.Value('rightArmFast'),
+              phone: const drift.Value('+919876543210'),
+              createdAt: drift.Value(DateTime.now().millisecondsSinceEpoch),
+              syncStatus: const drift.Value('synced'),
+            ),
+          );
 
-      final teamId = await deviceBRepo.createTeam(name: 'Restored Team', shortName: 'RT');
-      final restoredPlayer = await deviceBDatabase.getPlayerById(canonicalPlayerId);
+      final teamId =
+          await deviceBRepo.createTeam(name: 'Restored Team', shortName: 'RT');
+      final restoredPlayer =
+          await deviceBDatabase.getPlayerById(canonicalPlayerId);
 
       expect(restoredPlayer, isNotNull);
       expect(restoredPlayer!.id, equals(canonicalPlayerId));
@@ -295,7 +332,8 @@ void main() {
       await deviceBDatabase.close();
     });
 
-    test('TEST 11: Guest player flow remains independent and editable', () async {
+    test('TEST 11: Guest player flow remains independent and editable',
+        () async {
       final teamId = await repo.createTeam(name: 'Gully Boys', shortName: 'GB');
 
       final guestPlayerId = await repo.addPlayerToTeam(
@@ -304,6 +342,7 @@ void main() {
         role: 'batter',
         battingStyle: 'rightHand',
         bowlingStyle: 'none',
+        identityPrivacy: 'adult',
       );
 
       // Guest player can update their name
@@ -314,6 +353,7 @@ void main() {
         role: 'batter',
         battingStyle: 'rightHand',
         bowlingStyle: 'none',
+        identityPrivacy: 'adult',
       );
 
       final guestInDb = await db.getPlayerById(guestPlayerId);
@@ -321,7 +361,9 @@ void main() {
       expect(guestInDb?.phone, isNull);
     });
 
-    test('TEST 12: Historical match players and deliveries reference player_id permanently', () async {
+    test(
+        'TEST 12: Historical match players and deliveries reference player_id permanently',
+        () async {
       const canonicalPlayerId = 'canonical_karthick_100';
       const canonicalName = 'Karthick';
 
@@ -335,11 +377,13 @@ void main() {
         phone: '+919876543210',
         isCaptain: true,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
 
-      await repo.linkExistingPlayerToTeam(teamId: teamId, player: canonicalPlayer);
+      await repo.linkExistingPlayerToTeam(
+          teamId: teamId, player: canonicalPlayer);
 
       // Verify that match player references canonical player_id
       final matchSquadMember = MatchSquadMembersTableCompanion(
@@ -353,7 +397,8 @@ void main() {
 
       await db.into(db.matchSquadMembersTable).insert(matchSquadMember);
 
-      final savedSquadMembers = await db.select(db.matchSquadMembersTable).get();
+      final savedSquadMembers =
+          await db.select(db.matchSquadMembersTable).get();
       expect(savedSquadMembers.first.playerId, equals(canonicalPlayerId));
     });
   });

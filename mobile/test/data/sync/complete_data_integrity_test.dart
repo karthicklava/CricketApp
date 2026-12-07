@@ -26,7 +26,9 @@ void main() {
       await db.close();
     });
 
-    test('All 8 entities preserve complete business metadata without defaults or data loss', () async {
+    test(
+        'All 8 entities preserve complete business metadata without defaults or data loss',
+        () async {
       final teamAId = const Uuid().v4();
       final teamBId = const Uuid().v4();
       final matchId = const Uuid().v4();
@@ -43,6 +45,7 @@ void main() {
 
       // Insert Players with distinct roles and captaincy
       await db.createPlayer(PlayersTableCompanion.insert(
+        identityPrivacy: const drift.Value('adult'),
         id: p1,
         name: 'Dhoni',
         phone: const drift.Value('+919876543210'),
@@ -56,6 +59,7 @@ void main() {
       ));
 
       await db.createPlayer(PlayersTableCompanion.insert(
+        identityPrivacy: const drift.Value('adult'),
         id: p2,
         name: 'Virat',
         phone: const drift.Value('+919876543211'),
@@ -69,6 +73,7 @@ void main() {
       ));
 
       await db.createPlayer(PlayersTableCompanion.insert(
+        identityPrivacy: const drift.Value('adult'),
         id: p3,
         name: 'Bumrah',
         phone: const drift.Value(null),
@@ -82,6 +87,7 @@ void main() {
       ));
 
       await db.createPlayer(PlayersTableCompanion.insert(
+        identityPrivacy: const drift.Value('adult'),
         id: p4,
         name: 'Rohit',
         phone: const drift.Value('+919876543212'),
@@ -95,6 +101,7 @@ void main() {
       ));
 
       await db.createPlayer(PlayersTableCompanion.insert(
+        identityPrivacy: const drift.Value('adult'),
         id: p5,
         name: 'Pant',
         phone: const drift.Value('+919876543213'),
@@ -108,6 +115,7 @@ void main() {
       ));
 
       await db.createPlayer(PlayersTableCompanion.insert(
+        identityPrivacy: const drift.Value('adult'),
         id: p6,
         name: 'Shami',
         phone: const drift.Value(null),
@@ -163,7 +171,11 @@ void main() {
           'id': teamAId,
           'name': 'Chennai Kings',
           'shortName': 'CSK',
-          'players': [{'id': p1, 'name': 'Dhoni'}, {'id': p2, 'name': 'Virat'}, {'id': p3, 'name': 'Bumrah'}],
+          'players': [
+            {'id': p1, 'name': 'Dhoni'},
+            {'id': p2, 'name': 'Virat'},
+            {'id': p3, 'name': 'Bumrah'}
+          ],
           'captainId': p1,
           'wicketKeeperId': p1,
         },
@@ -171,7 +183,11 @@ void main() {
           'id': teamBId,
           'name': 'Mumbai Stars',
           'shortName': 'MI',
-          'players': [{'id': p4, 'name': 'Rohit'}, {'id': p5, 'name': 'Pant'}, {'id': p6, 'name': 'Shami'}],
+          'players': [
+            {'id': p4, 'name': 'Rohit'},
+            {'id': p5, 'name': 'Pant'},
+            {'id': p6, 'name': 'Shami'}
+          ],
           'captainId': p4,
           'wicketKeeperId': p5,
         },
@@ -264,70 +280,72 @@ void main() {
       // Innings 1: 6 deliveries (Total = 18 runs, 1 wicket)
       for (int i = 1; i <= 6; i++) {
         await db.into(db.deliveriesTable).insert(DeliveriesTableCompanion(
-          eventId: drift.Value(const Uuid().v4()),
-          matchId: drift.Value(matchId),
-          inningsId: drift.Value('${matchId}_inn_1'),
-          overNumber: const drift.Value(0),
-          legalBallNumber: drift.Value(i),
-          eventSequence: drift.Value(i),
-          sequenceInOver: drift.Value(i),
-          strikerId: drift.Value(p1),
-          nonStrikerId: drift.Value(p2),
-          bowlerId: drift.Value(p6),
-          runsBatter: drift.Value(i == 1 ? 4 : (i == 2 ? 6 : 2)),
-          extrasType: const drift.Value('none'),
-          extrasRuns: const drift.Value(0),
-          wideRuns: const drift.Value(0),
-          noBallRuns: const drift.Value(0),
-          byeRuns: const drift.Value(0),
-          legByeRuns: const drift.Value(0),
-          penaltyRuns: const drift.Value(0),
-          isLegal: const drift.Value(true),
-          isBoundaryFour: drift.Value(i == 1),
-          isBoundarySix: drift.Value(i == 2),
-          wicketType: drift.Value(i == 6 ? 'bowled' : null),
-          dismissedPlayerId: drift.Value(i == 6 ? p1 : null),
-          scorerDeviceId: const drift.Value('device_001'),
-          previousEventHash: const drift.Value('hash_inn1'),
-          clientTimestamp: drift.Value(1788116710000 + i),
-        ));
+              eventId: drift.Value(const Uuid().v4()),
+              matchId: drift.Value(matchId),
+              inningsId: drift.Value('${matchId}_inn_1'),
+              overNumber: const drift.Value(0),
+              legalBallNumber: drift.Value(i),
+              eventSequence: drift.Value(i),
+              sequenceInOver: drift.Value(i),
+              strikerId: drift.Value(p1),
+              nonStrikerId: drift.Value(p2),
+              bowlerId: drift.Value(p6),
+              runsBatter: drift.Value(i == 1 ? 4 : (i == 2 ? 6 : 2)),
+              extrasType: const drift.Value('none'),
+              extrasRuns: const drift.Value(0),
+              wideRuns: const drift.Value(0),
+              noBallRuns: const drift.Value(0),
+              byeRuns: const drift.Value(0),
+              legByeRuns: const drift.Value(0),
+              penaltyRuns: const drift.Value(0),
+              isLegal: const drift.Value(true),
+              isBoundaryFour: drift.Value(i == 1),
+              isBoundarySix: drift.Value(i == 2),
+              wicketType: drift.Value(i == 6 ? 'bowled' : null),
+              dismissedPlayerId: drift.Value(i == 6 ? p1 : null),
+              scorerDeviceId: const drift.Value('device_001'),
+              previousEventHash: const drift.Value('hash_inn1'),
+              clientTimestamp: drift.Value(1788116710000 + i),
+            ));
       }
 
       // Innings 2: 6 deliveries (Total = 14 runs, 2 wickets)
       for (int i = 1; i <= 6; i++) {
         await db.into(db.deliveriesTable).insert(DeliveriesTableCompanion(
-          eventId: drift.Value(const Uuid().v4()),
-          matchId: drift.Value(matchId),
-          inningsId: drift.Value('${matchId}_inn_2'),
-          overNumber: const drift.Value(0),
-          legalBallNumber: drift.Value(i),
-          eventSequence: drift.Value(6 + i),
-          sequenceInOver: drift.Value(i),
-          strikerId: drift.Value(p4),
-          nonStrikerId: drift.Value(p5),
-          bowlerId: drift.Value(p3),
-          runsBatter: drift.Value(i == 1 ? 6 : 1),
-          extrasType: const drift.Value('none'),
-          extrasRuns: const drift.Value(0),
-          wideRuns: const drift.Value(0),
-          noBallRuns: const drift.Value(0),
-          byeRuns: const drift.Value(0),
-          legByeRuns: const drift.Value(0),
-          penaltyRuns: const drift.Value(0),
-          isLegal: const drift.Value(true),
-          isBoundaryFour: const drift.Value(false),
-          isBoundarySix: drift.Value(i == 1),
-          wicketType: drift.Value(i == 4 || i == 5 ? 'caught' : null),
-          dismissedPlayerId: drift.Value(i == 4 ? p4 : (i == 5 ? p5 : null)),
-          fielderId: drift.Value(i == 4 || i == 5 ? p2 : null),
-          scorerDeviceId: const drift.Value('device_001'),
-          previousEventHash: const drift.Value('hash_inn2'),
-          clientTimestamp: drift.Value(1788116750000 + i),
-        ));
+              eventId: drift.Value(const Uuid().v4()),
+              matchId: drift.Value(matchId),
+              inningsId: drift.Value('${matchId}_inn_2'),
+              overNumber: const drift.Value(0),
+              legalBallNumber: drift.Value(i),
+              eventSequence: drift.Value(6 + i),
+              sequenceInOver: drift.Value(i),
+              strikerId: drift.Value(p4),
+              nonStrikerId: drift.Value(p5),
+              bowlerId: drift.Value(p3),
+              runsBatter: drift.Value(i == 1 ? 6 : 1),
+              extrasType: const drift.Value('none'),
+              extrasRuns: const drift.Value(0),
+              wideRuns: const drift.Value(0),
+              noBallRuns: const drift.Value(0),
+              byeRuns: const drift.Value(0),
+              legByeRuns: const drift.Value(0),
+              penaltyRuns: const drift.Value(0),
+              isLegal: const drift.Value(true),
+              isBoundaryFour: const drift.Value(false),
+              isBoundarySix: drift.Value(i == 1),
+              wicketType: drift.Value(i == 4 || i == 5 ? 'caught' : null),
+              dismissedPlayerId:
+                  drift.Value(i == 4 ? p4 : (i == 5 ? p5 : null)),
+              fielderId: drift.Value(i == 4 || i == 5 ? p2 : null),
+              scorerDeviceId: const drift.Value('device_001'),
+              previousEventHash: const drift.Value('hash_inn2'),
+              clientTimestamp: drift.Value(1788116750000 + i),
+            ));
       }
 
       final deliveries = await db.getDeliveriesForMatch(matchId);
-      stateJsonMap['events'] = deliveries.map((delivery) => delivery.toJson()).toList();
+      stateJsonMap['events'] =
+          deliveries.map((delivery) => delivery.toJson()).toList();
       await (db.update(db.matchesTable)..where((m) => m.id.equals(matchId)))
           .write(MatchesTableCompanion(
         stateJson: drift.Value(jsonEncode(stateJsonMap)),
@@ -346,7 +364,8 @@ void main() {
 
       // 1. MATCH AUDIT
       final matchItem = queue.firstWhere((i) => i.entityType == 'match');
-      final matchPayload = jsonDecode(matchItem.payloadJson) as Map<String, dynamic>;
+      final matchPayload =
+          jsonDecode(matchItem.payloadJson) as Map<String, dynamic>;
 
       expect(matchPayload['id'], equals(matchId));
       expect(matchPayload['match_name'], equals('CSK vs MI'));
@@ -377,20 +396,24 @@ void main() {
 
       // Finalization carries the outcome and the active delivery ledger.
       final endItem = queue.singleWhere((i) => i.entityType == 'match_end');
-      final finalization = jsonDecode(endItem.payloadJson) as Map<String, dynamic>;
+      final finalization =
+          jsonDecode(endItem.payloadJson) as Map<String, dynamic>;
       expect(finalization['status'], 'completed');
       expect(finalization['delivery_ids'], hasLength(12));
       expect(finalization['winner_team_id'], equals(teamAId));
       expect(finalization['loser_team_id'], equals(teamBId));
       expect(finalization['result_type'], equals('winByRuns'));
-      expect(finalization['result_text'], equals('Chennai Kings won by 4 runs'));
+      expect(
+          finalization['result_text'], equals('Chennai Kings won by 4 runs'));
       expect(finalization['ended_at'], isNotNull);
 
       // 2. INNINGS AUDIT
-      final inningsItems = queue.where((i) => i.entityType == 'innings').toList();
+      final inningsItems =
+          queue.where((i) => i.entityType == 'innings').toList();
       expect(inningsItems.length, equals(2));
 
-      final inn1Payload = jsonDecode(inningsItems[0].payloadJson) as Map<String, dynamic>;
+      final inn1Payload =
+          jsonDecode(inningsItems[0].payloadJson) as Map<String, dynamic>;
       expect(inn1Payload['innings_number'], equals(1));
       expect(inn1Payload['batting_team_id'], equals(teamAId));
       expect(inn1Payload['bowling_team_id'], equals(teamBId));
@@ -399,7 +422,8 @@ void main() {
       expect(inn1Payload['total_overs'], equals(1.0));
       expect(inn1Payload['status'], equals('completed'));
 
-      final inn2Payload = jsonDecode(inningsItems[1].payloadJson) as Map<String, dynamic>;
+      final inn2Payload =
+          jsonDecode(inningsItems[1].payloadJson) as Map<String, dynamic>;
       expect(inn2Payload['innings_number'], equals(2));
       expect(inn2Payload['batting_team_id'], equals(teamBId));
       expect(inn2Payload['bowling_team_id'], equals(teamAId));
@@ -409,58 +433,75 @@ void main() {
       expect(inn2Payload['status'], equals('completed'));
 
       // 3. TEAM PLAYERS AUDIT
-      final teamPlayerItems = queue.where((i) => i.entityType == 'team_player').toList();
+      final teamPlayerItems =
+          queue.where((i) => i.entityType == 'team_player').toList();
       expect(teamPlayerItems.length, equals(6));
 
-      final dhoniTP = teamPlayerItems.firstWhere((i) => i.entityId == '${teamAId}_$p1');
-      final dhoniPayload = jsonDecode(dhoniTP.payloadJson) as Map<String, dynamic>;
+      final dhoniTP =
+          teamPlayerItems.firstWhere((i) => i.entityId == '${teamAId}_$p1');
+      final dhoniPayload =
+          jsonDecode(dhoniTP.payloadJson) as Map<String, dynamic>;
       expect(dhoniPayload['role_in_team'], equals('wicketKeeperBatter'));
       expect(dhoniPayload['is_captain'], isTrue);
 
-      final rohitTP = teamPlayerItems.firstWhere((i) => i.entityId == '${teamBId}_$p4');
-      final rohitPayload = jsonDecode(rohitTP.payloadJson) as Map<String, dynamic>;
+      final rohitTP =
+          teamPlayerItems.firstWhere((i) => i.entityId == '${teamBId}_$p4');
+      final rohitPayload =
+          jsonDecode(rohitTP.payloadJson) as Map<String, dynamic>;
       expect(rohitPayload['role_in_team'], equals('batter'));
       expect(rohitPayload['is_captain'], isTrue);
 
-      final bumrahTP = teamPlayerItems.firstWhere((i) => i.entityId == '${teamAId}_$p3');
-      final bumrahPayload = jsonDecode(bumrahTP.payloadJson) as Map<String, dynamic>;
+      final bumrahTP =
+          teamPlayerItems.firstWhere((i) => i.entityId == '${teamAId}_$p3');
+      final bumrahPayload =
+          jsonDecode(bumrahTP.payloadJson) as Map<String, dynamic>;
       expect(bumrahPayload['role_in_team'], equals('bowler'));
       expect(bumrahPayload['is_captain'], isFalse);
 
       // 4. MATCH PLAYERS AUDIT
-      final matchPlayerItems = queue.where((i) => i.entityType == 'match_player').toList();
+      final matchPlayerItems =
+          queue.where((i) => i.entityType == 'match_player').toList();
       expect(matchPlayerItems.length, equals(6));
 
-      final dhoniMP = matchPlayerItems.firstWhere((i) => i.entityId == '${matchId}_$p1');
-      final dhoniMPPayload = jsonDecode(dhoniMP.payloadJson) as Map<String, dynamic>;
+      final dhoniMP =
+          matchPlayerItems.firstWhere((i) => i.entityId == '${matchId}_$p1');
+      final dhoniMPPayload =
+          jsonDecode(dhoniMP.payloadJson) as Map<String, dynamic>;
       expect(dhoniMPPayload['is_captain'], isTrue);
       expect(dhoniMPPayload['is_wicket_keeper'], isTrue);
 
-      final viratMP = matchPlayerItems.firstWhere((i) => i.entityId == '${matchId}_$p2');
-      final viratMPPayload = jsonDecode(viratMP.payloadJson) as Map<String, dynamic>;
+      final viratMP =
+          matchPlayerItems.firstWhere((i) => i.entityId == '${matchId}_$p2');
+      final viratMPPayload =
+          jsonDecode(viratMP.payloadJson) as Map<String, dynamic>;
       expect(viratMPPayload['is_captain'], isFalse);
       expect(viratMPPayload['is_wicket_keeper'], isFalse);
 
-      final pantMP = matchPlayerItems.firstWhere((i) => i.entityId == '${matchId}_$p5');
-      final pantMPPayload = jsonDecode(pantMP.payloadJson) as Map<String, dynamic>;
+      final pantMP =
+          matchPlayerItems.firstWhere((i) => i.entityId == '${matchId}_$p5');
+      final pantMPPayload =
+          jsonDecode(pantMP.payloadJson) as Map<String, dynamic>;
       expect(pantMPPayload['is_captain'], isFalse);
       expect(pantMPPayload['is_wicket_keeper'], isTrue);
 
       // 5. DELIVERIES AUDIT
-      final deliveryItems = queue.where((i) => i.entityType == 'delivery').toList();
+      final deliveryItems =
+          queue.where((i) => i.entityType == 'delivery').toList();
       expect(deliveryItems.length, equals(12));
 
       final cloudInnings1 = GuestBackupService.cloudInningsUuidFor(matchId, 1);
       final cloudInnings2 = GuestBackupService.cloudInningsUuidFor(matchId, 2);
 
       for (int i = 0; i < 6; i++) {
-        final payload = jsonDecode(deliveryItems[i].payloadJson) as Map<String, dynamic>;
+        final payload =
+            jsonDecode(deliveryItems[i].payloadJson) as Map<String, dynamic>;
         expect(payload['match_id'], equals(matchId));
         expect(payload['innings_id'], equals(cloudInnings1));
       }
 
       for (int i = 6; i < 12; i++) {
-        final payload = jsonDecode(deliveryItems[i].payloadJson) as Map<String, dynamic>;
+        final payload =
+            jsonDecode(deliveryItems[i].payloadJson) as Map<String, dynamic>;
         expect(payload['match_id'], equals(matchId));
         expect(payload['innings_id'], equals(cloudInnings2));
       }

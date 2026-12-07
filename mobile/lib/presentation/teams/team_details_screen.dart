@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/repositories/team_repository.dart';
 import '../../data/local/database.dart';
 import '../../core/theme.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 import '../../core/utils/player_sorting.dart';
 import '../common/widgets/sports_ui.dart';
 import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
@@ -46,13 +47,19 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
       setState(() {
         _players = sortPlayerItemsByName(
           players,
-          nameOf: (player) => player.name,
+          nameOf: (player) =>
+              PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
+                  ? player.name
+                  : 'Private Player',
           idOf: (player) => player.id,
           jerseyNumberOf: (player) => player.jerseyNumber,
         );
         _removedPlayers = sortPlayerItemsByName(
           removedPlayers,
-          nameOf: (player) => player.name,
+          nameOf: (player) =>
+              PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
+                  ? player.name
+                  : 'Private Player',
           idOf: (player) => player.id,
           jerseyNumberOf: (player) => player.jerseyNumber,
         );
@@ -65,7 +72,7 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Remove ${player.name} from ${widget.team.name}?'),
+        title: Text('${_displayName(player)} from ${widget.team.name}?'),
         content: const Text(
           'The player will no longer appear in future match squads. Existing completed match scorecards will not be affected.',
         ),
@@ -89,7 +96,8 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('${player.name} was removed from ${widget.team.name}.'),
+          content: Text(
+              '${_displayName(player)} was removed from ${widget.team.name}.'),
         ),
       );
     }
@@ -101,6 +109,11 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
         .restorePlayerToTeam(widget.team.id, player.id);
     await _loadPlayers();
   }
+
+  String _displayName(PlayersTableData player) =>
+      PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
+          ? player.name
+          : 'Private Player';
 
   @override
   Widget build(BuildContext context) {
@@ -125,6 +138,7 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
             bowlingStyle: '',
             isCaptain: false,
             isWicketKeeper: false,
+            identityPrivacy: PlayerIdentityPrivacy.unclassified,
             createdAt: 0,
             syncStatus: ''));
     final keeper = _players.firstWhere((p) => p.isWicketKeeper,
@@ -136,6 +150,7 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
             bowlingStyle: '',
             isCaptain: false,
             isWicketKeeper: false,
+            identityPrivacy: PlayerIdentityPrivacy.unclassified,
             createdAt: 0,
             syncStatus: ''));
 
@@ -236,7 +251,8 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
                           icon: Icons.person_add_outlined,
                           label: 'Add Players',
                           onPressed: () async {
-                            await context.push('/teams/add-players/${widget.team.id}');
+                            await context
+                                .push('/teams/add-players/${widget.team.id}');
                             if (mounted) await _loadPlayers();
                           },
                         ),
@@ -283,7 +299,7 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
                                           color: AppColors.primaryDark)),
                                 ),
                                 title: Text(
-                                  '${p.name} ${p.isCaptain ? "(C)" : ""} ${p.isWicketKeeper ? "(WK)" : ""}',
+                                  '${_displayName(p)} ${p.isCaptain ? "(C)" : ""} ${p.isWicketKeeper ? "(WK)" : ""}',
                                   style: const TextStyle(
                                       fontWeight: FontWeight.bold),
                                 ),
@@ -294,7 +310,8 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
                                   ),
                                 ),
                                 trailing: IconButton(
-                                  tooltip: 'Remove ${p.name} from team',
+                                  tooltip:
+                                      'Remove ${_displayName(p)} from team',
                                   icon: const Icon(Icons.person_remove,
                                       color: AppColors.wicketRed),
                                   onPressed: () => _removeFromTeam(p),
@@ -310,7 +327,7 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
                             fontSize: 18, fontWeight: FontWeight.bold)),
                     ..._removedPlayers.map((player) => ListTile(
                           leading: const Icon(Icons.person_off),
-                          title: Text(player.name),
+                          title: Text(_displayName(player)),
                           trailing: TextButton(
                             onPressed: () => _restore(player),
                             child: const Text('Restore to Team'),

@@ -497,6 +497,14 @@ class $PlayersTableTable extends PlayersTable
   late final GeneratedColumn<String> phone = GeneratedColumn<String>(
       'phone', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _identityPrivacyMeta =
+      const VerificationMeta('identityPrivacy');
+  @override
+  late final GeneratedColumn<String> identityPrivacy = GeneratedColumn<String>(
+      'identity_privacy', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('unknown'));
   static const VerificationMeta _jerseyNumberMeta =
       const VerificationMeta('jerseyNumber');
   @override
@@ -565,6 +573,7 @@ class $PlayersTableTable extends PlayersTable
         id,
         name,
         phone,
+        identityPrivacy,
         jerseyNumber,
         role,
         battingStyle,
@@ -598,6 +607,12 @@ class $PlayersTableTable extends PlayersTable
     if (data.containsKey('phone')) {
       context.handle(
           _phoneMeta, phone.isAcceptableOrUnknown(data['phone']!, _phoneMeta));
+    }
+    if (data.containsKey('identity_privacy')) {
+      context.handle(
+          _identityPrivacyMeta,
+          identityPrivacy.isAcceptableOrUnknown(
+              data['identity_privacy']!, _identityPrivacyMeta));
     }
     if (data.containsKey('jersey_number')) {
       context.handle(
@@ -658,6 +673,8 @@ class $PlayersTableTable extends PlayersTable
           .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
       phone: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}phone']),
+      identityPrivacy: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}identity_privacy'])!,
       jerseyNumber: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}jersey_number']),
       role: attachedDatabase.typeMapping
@@ -688,6 +705,7 @@ class PlayersTableData extends DataClass
   final String id;
   final String name;
   final String? phone;
+  final String identityPrivacy;
   final String? jerseyNumber;
   final String role;
   final String battingStyle;
@@ -700,6 +718,7 @@ class PlayersTableData extends DataClass
       {required this.id,
       required this.name,
       this.phone,
+      required this.identityPrivacy,
       this.jerseyNumber,
       required this.role,
       required this.battingStyle,
@@ -716,6 +735,7 @@ class PlayersTableData extends DataClass
     if (!nullToAbsent || phone != null) {
       map['phone'] = Variable<String>(phone);
     }
+    map['identity_privacy'] = Variable<String>(identityPrivacy);
     if (!nullToAbsent || jerseyNumber != null) {
       map['jersey_number'] = Variable<String>(jerseyNumber);
     }
@@ -735,6 +755,7 @@ class PlayersTableData extends DataClass
       name: Value(name),
       phone:
           phone == null && nullToAbsent ? const Value.absent() : Value(phone),
+      identityPrivacy: Value(identityPrivacy),
       jerseyNumber: jerseyNumber == null && nullToAbsent
           ? const Value.absent()
           : Value(jerseyNumber),
@@ -755,6 +776,7 @@ class PlayersTableData extends DataClass
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
       phone: serializer.fromJson<String?>(json['phone']),
+      identityPrivacy: serializer.fromJson<String>(json['identityPrivacy']),
       jerseyNumber: serializer.fromJson<String?>(json['jerseyNumber']),
       role: serializer.fromJson<String>(json['role']),
       battingStyle: serializer.fromJson<String>(json['battingStyle']),
@@ -772,6 +794,7 @@ class PlayersTableData extends DataClass
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
       'phone': serializer.toJson<String?>(phone),
+      'identityPrivacy': serializer.toJson<String>(identityPrivacy),
       'jerseyNumber': serializer.toJson<String?>(jerseyNumber),
       'role': serializer.toJson<String>(role),
       'battingStyle': serializer.toJson<String>(battingStyle),
@@ -787,6 +810,7 @@ class PlayersTableData extends DataClass
           {String? id,
           String? name,
           Value<String?> phone = const Value.absent(),
+          String? identityPrivacy,
           Value<String?> jerseyNumber = const Value.absent(),
           String? role,
           String? battingStyle,
@@ -799,6 +823,7 @@ class PlayersTableData extends DataClass
         id: id ?? this.id,
         name: name ?? this.name,
         phone: phone.present ? phone.value : this.phone,
+        identityPrivacy: identityPrivacy ?? this.identityPrivacy,
         jerseyNumber:
             jerseyNumber.present ? jerseyNumber.value : this.jerseyNumber,
         role: role ?? this.role,
@@ -814,6 +839,9 @@ class PlayersTableData extends DataClass
       id: data.id.present ? data.id.value : this.id,
       name: data.name.present ? data.name.value : this.name,
       phone: data.phone.present ? data.phone.value : this.phone,
+      identityPrivacy: data.identityPrivacy.present
+          ? data.identityPrivacy.value
+          : this.identityPrivacy,
       jerseyNumber: data.jerseyNumber.present
           ? data.jerseyNumber.value
           : this.jerseyNumber,
@@ -840,6 +868,7 @@ class PlayersTableData extends DataClass
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('phone: $phone, ')
+          ..write('identityPrivacy: $identityPrivacy, ')
           ..write('jerseyNumber: $jerseyNumber, ')
           ..write('role: $role, ')
           ..write('battingStyle: $battingStyle, ')
@@ -857,6 +886,7 @@ class PlayersTableData extends DataClass
       id,
       name,
       phone,
+      identityPrivacy,
       jerseyNumber,
       role,
       battingStyle,
@@ -872,6 +902,7 @@ class PlayersTableData extends DataClass
           other.id == this.id &&
           other.name == this.name &&
           other.phone == this.phone &&
+          other.identityPrivacy == this.identityPrivacy &&
           other.jerseyNumber == this.jerseyNumber &&
           other.role == this.role &&
           other.battingStyle == this.battingStyle &&
@@ -886,6 +917,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
   final Value<String> id;
   final Value<String> name;
   final Value<String?> phone;
+  final Value<String> identityPrivacy;
   final Value<String?> jerseyNumber;
   final Value<String> role;
   final Value<String> battingStyle;
@@ -899,6 +931,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.phone = const Value.absent(),
+    this.identityPrivacy = const Value.absent(),
     this.jerseyNumber = const Value.absent(),
     this.role = const Value.absent(),
     this.battingStyle = const Value.absent(),
@@ -913,6 +946,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
     required String id,
     required String name,
     this.phone = const Value.absent(),
+    this.identityPrivacy = const Value.absent(),
     this.jerseyNumber = const Value.absent(),
     this.role = const Value.absent(),
     this.battingStyle = const Value.absent(),
@@ -929,6 +963,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
     Expression<String>? id,
     Expression<String>? name,
     Expression<String>? phone,
+    Expression<String>? identityPrivacy,
     Expression<String>? jerseyNumber,
     Expression<String>? role,
     Expression<String>? battingStyle,
@@ -943,6 +978,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
       if (id != null) 'id': id,
       if (name != null) 'name': name,
       if (phone != null) 'phone': phone,
+      if (identityPrivacy != null) 'identity_privacy': identityPrivacy,
       if (jerseyNumber != null) 'jersey_number': jerseyNumber,
       if (role != null) 'role': role,
       if (battingStyle != null) 'batting_style': battingStyle,
@@ -959,6 +995,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
       {Value<String>? id,
       Value<String>? name,
       Value<String?>? phone,
+      Value<String>? identityPrivacy,
       Value<String?>? jerseyNumber,
       Value<String>? role,
       Value<String>? battingStyle,
@@ -972,6 +1009,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
       id: id ?? this.id,
       name: name ?? this.name,
       phone: phone ?? this.phone,
+      identityPrivacy: identityPrivacy ?? this.identityPrivacy,
       jerseyNumber: jerseyNumber ?? this.jerseyNumber,
       role: role ?? this.role,
       battingStyle: battingStyle ?? this.battingStyle,
@@ -995,6 +1033,9 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
     }
     if (phone.present) {
       map['phone'] = Variable<String>(phone.value);
+    }
+    if (identityPrivacy.present) {
+      map['identity_privacy'] = Variable<String>(identityPrivacy.value);
     }
     if (jerseyNumber.present) {
       map['jersey_number'] = Variable<String>(jerseyNumber.value);
@@ -1032,6 +1073,7 @@ class PlayersTableCompanion extends UpdateCompanion<PlayersTableData> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('phone: $phone, ')
+          ..write('identityPrivacy: $identityPrivacy, ')
           ..write('jerseyNumber: $jerseyNumber, ')
           ..write('role: $role, ')
           ..write('battingStyle: $battingStyle, ')
@@ -1557,6 +1599,16 @@ class $MatchesTableTable extends MatchesTable
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant('localOnly'));
+  static const VerificationMeta _privacyLocalOnlyMeta =
+      const VerificationMeta('privacyLocalOnly');
+  @override
+  late final GeneratedColumn<bool> privacyLocalOnly = GeneratedColumn<bool>(
+      'privacy_local_only', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("privacy_local_only" IN (0, 1))'),
+      defaultValue: const Constant(false));
   static const VerificationMeta _stateJsonMeta =
       const VerificationMeta('stateJson');
   @override
@@ -1677,6 +1729,7 @@ class $MatchesTableTable extends MatchesTable
         currentScorerDeviceId,
         version,
         syncStatus,
+        privacyLocalOnly,
         stateJson,
         setupDraftJson,
         createdAt,
@@ -1872,6 +1925,12 @@ class $MatchesTableTable extends MatchesTable
           syncStatus.isAcceptableOrUnknown(
               data['sync_status']!, _syncStatusMeta));
     }
+    if (data.containsKey('privacy_local_only')) {
+      context.handle(
+          _privacyLocalOnlyMeta,
+          privacyLocalOnly.isAcceptableOrUnknown(
+              data['privacy_local_only']!, _privacyLocalOnlyMeta));
+    }
     if (data.containsKey('state_json')) {
       context.handle(_stateJsonMeta,
           stateJson.isAcceptableOrUnknown(data['state_json']!, _stateJsonMeta));
@@ -2019,6 +2078,8 @@ class $MatchesTableTable extends MatchesTable
           .read(DriftSqlType.int, data['${effectivePrefix}version'])!,
       syncStatus: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
+      privacyLocalOnly: attachedDatabase.typeMapping.read(
+          DriftSqlType.bool, data['${effectivePrefix}privacy_local_only'])!,
       stateJson: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}state_json']),
       setupDraftJson: attachedDatabase.typeMapping.read(
@@ -2088,6 +2149,7 @@ class MatchesTableData extends DataClass
   final String currentScorerDeviceId;
   final int version;
   final String syncStatus;
+  final bool privacyLocalOnly;
   final String? stateJson;
   final String? setupDraftJson;
   final int createdAt;
@@ -2133,6 +2195,7 @@ class MatchesTableData extends DataClass
       required this.currentScorerDeviceId,
       required this.version,
       required this.syncStatus,
+      required this.privacyLocalOnly,
       this.stateJson,
       this.setupDraftJson,
       required this.createdAt,
@@ -2223,6 +2286,7 @@ class MatchesTableData extends DataClass
     map['current_scorer_device_id'] = Variable<String>(currentScorerDeviceId);
     map['version'] = Variable<int>(version);
     map['sync_status'] = Variable<String>(syncStatus);
+    map['privacy_local_only'] = Variable<bool>(privacyLocalOnly);
     if (!nullToAbsent || stateJson != null) {
       map['state_json'] = Variable<String>(stateJson);
     }
@@ -2339,6 +2403,7 @@ class MatchesTableData extends DataClass
       currentScorerDeviceId: Value(currentScorerDeviceId),
       version: Value(version),
       syncStatus: Value(syncStatus),
+      privacyLocalOnly: Value(privacyLocalOnly),
       stateJson: stateJson == null && nullToAbsent
           ? const Value.absent()
           : Value(stateJson),
@@ -2420,6 +2485,7 @@ class MatchesTableData extends DataClass
           serializer.fromJson<String>(json['currentScorerDeviceId']),
       version: serializer.fromJson<int>(json['version']),
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
+      privacyLocalOnly: serializer.fromJson<bool>(json['privacyLocalOnly']),
       stateJson: serializer.fromJson<String?>(json['stateJson']),
       setupDraftJson: serializer.fromJson<String?>(json['setupDraftJson']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
@@ -2471,6 +2537,7 @@ class MatchesTableData extends DataClass
       'currentScorerDeviceId': serializer.toJson<String>(currentScorerDeviceId),
       'version': serializer.toJson<int>(version),
       'syncStatus': serializer.toJson<String>(syncStatus),
+      'privacyLocalOnly': serializer.toJson<bool>(privacyLocalOnly),
       'stateJson': serializer.toJson<String?>(stateJson),
       'setupDraftJson': serializer.toJson<String?>(setupDraftJson),
       'createdAt': serializer.toJson<int>(createdAt),
@@ -2519,6 +2586,7 @@ class MatchesTableData extends DataClass
           String? currentScorerDeviceId,
           int? version,
           String? syncStatus,
+          bool? privacyLocalOnly,
           Value<String?> stateJson = const Value.absent(),
           Value<String?> setupDraftJson = const Value.absent(),
           int? createdAt,
@@ -2587,6 +2655,7 @@ class MatchesTableData extends DataClass
             currentScorerDeviceId ?? this.currentScorerDeviceId,
         version: version ?? this.version,
         syncStatus: syncStatus ?? this.syncStatus,
+        privacyLocalOnly: privacyLocalOnly ?? this.privacyLocalOnly,
         stateJson: stateJson.present ? stateJson.value : this.stateJson,
         setupDraftJson:
             setupDraftJson.present ? setupDraftJson.value : this.setupDraftJson,
@@ -2674,6 +2743,9 @@ class MatchesTableData extends DataClass
       version: data.version.present ? data.version.value : this.version,
       syncStatus:
           data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
+      privacyLocalOnly: data.privacyLocalOnly.present
+          ? data.privacyLocalOnly.value
+          : this.privacyLocalOnly,
       stateJson: data.stateJson.present ? data.stateJson.value : this.stateJson,
       setupDraftJson: data.setupDraftJson.present
           ? data.setupDraftJson.value
@@ -2737,6 +2809,7 @@ class MatchesTableData extends DataClass
           ..write('currentScorerDeviceId: $currentScorerDeviceId, ')
           ..write('version: $version, ')
           ..write('syncStatus: $syncStatus, ')
+          ..write('privacyLocalOnly: $privacyLocalOnly, ')
           ..write('stateJson: $stateJson, ')
           ..write('setupDraftJson: $setupDraftJson, ')
           ..write('createdAt: $createdAt, ')
@@ -2787,6 +2860,7 @@ class MatchesTableData extends DataClass
         currentScorerDeviceId,
         version,
         syncStatus,
+        privacyLocalOnly,
         stateJson,
         setupDraftJson,
         createdAt,
@@ -2836,6 +2910,7 @@ class MatchesTableData extends DataClass
           other.currentScorerDeviceId == this.currentScorerDeviceId &&
           other.version == this.version &&
           other.syncStatus == this.syncStatus &&
+          other.privacyLocalOnly == this.privacyLocalOnly &&
           other.stateJson == this.stateJson &&
           other.setupDraftJson == this.setupDraftJson &&
           other.createdAt == this.createdAt &&
@@ -2883,6 +2958,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
   final Value<String> currentScorerDeviceId;
   final Value<int> version;
   final Value<String> syncStatus;
+  final Value<bool> privacyLocalOnly;
   final Value<String?> stateJson;
   final Value<String?> setupDraftJson;
   final Value<int> createdAt;
@@ -2929,6 +3005,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
     this.currentScorerDeviceId = const Value.absent(),
     this.version = const Value.absent(),
     this.syncStatus = const Value.absent(),
+    this.privacyLocalOnly = const Value.absent(),
     this.stateJson = const Value.absent(),
     this.setupDraftJson = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -2976,6 +3053,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
     required String currentScorerDeviceId,
     this.version = const Value.absent(),
     this.syncStatus = const Value.absent(),
+    this.privacyLocalOnly = const Value.absent(),
     this.stateJson = const Value.absent(),
     this.setupDraftJson = const Value.absent(),
     required int createdAt,
@@ -3028,6 +3106,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
     Expression<String>? currentScorerDeviceId,
     Expression<int>? version,
     Expression<String>? syncStatus,
+    Expression<bool>? privacyLocalOnly,
     Expression<String>? stateJson,
     Expression<String>? setupDraftJson,
     Expression<int>? createdAt,
@@ -3080,6 +3159,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
         'current_scorer_device_id': currentScorerDeviceId,
       if (version != null) 'version': version,
       if (syncStatus != null) 'sync_status': syncStatus,
+      if (privacyLocalOnly != null) 'privacy_local_only': privacyLocalOnly,
       if (stateJson != null) 'state_json': stateJson,
       if (setupDraftJson != null) 'setup_draft_json': setupDraftJson,
       if (createdAt != null) 'created_at': createdAt,
@@ -3129,6 +3209,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
       Value<String>? currentScorerDeviceId,
       Value<int>? version,
       Value<String>? syncStatus,
+      Value<bool>? privacyLocalOnly,
       Value<String?>? stateJson,
       Value<String?>? setupDraftJson,
       Value<int>? createdAt,
@@ -3178,6 +3259,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
           currentScorerDeviceId ?? this.currentScorerDeviceId,
       version: version ?? this.version,
       syncStatus: syncStatus ?? this.syncStatus,
+      privacyLocalOnly: privacyLocalOnly ?? this.privacyLocalOnly,
       stateJson: stateJson ?? this.stateJson,
       setupDraftJson: setupDraftJson ?? this.setupDraftJson,
       createdAt: createdAt ?? this.createdAt,
@@ -3294,6 +3376,9 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
     if (syncStatus.present) {
       map['sync_status'] = Variable<String>(syncStatus.value);
     }
+    if (privacyLocalOnly.present) {
+      map['privacy_local_only'] = Variable<bool>(privacyLocalOnly.value);
+    }
     if (stateJson.present) {
       map['state_json'] = Variable<String>(stateJson.value);
     }
@@ -3375,6 +3460,7 @@ class MatchesTableCompanion extends UpdateCompanion<MatchesTableData> {
           ..write('currentScorerDeviceId: $currentScorerDeviceId, ')
           ..write('version: $version, ')
           ..write('syncStatus: $syncStatus, ')
+          ..write('privacyLocalOnly: $privacyLocalOnly, ')
           ..write('stateJson: $stateJson, ')
           ..write('setupDraftJson: $setupDraftJson, ')
           ..write('createdAt: $createdAt, ')
@@ -7637,6 +7723,7 @@ typedef $$PlayersTableTableCreateCompanionBuilder = PlayersTableCompanion
   required String id,
   required String name,
   Value<String?> phone,
+  Value<String> identityPrivacy,
   Value<String?> jerseyNumber,
   Value<String> role,
   Value<String> battingStyle,
@@ -7652,6 +7739,7 @@ typedef $$PlayersTableTableUpdateCompanionBuilder = PlayersTableCompanion
   Value<String> id,
   Value<String> name,
   Value<String?> phone,
+  Value<String> identityPrivacy,
   Value<String?> jerseyNumber,
   Value<String> role,
   Value<String> battingStyle,
@@ -7680,6 +7768,10 @@ class $$PlayersTableTableFilterComposer
 
   ColumnFilters<String> get phone => $composableBuilder(
       column: $table.phone, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get identityPrivacy => $composableBuilder(
+      column: $table.identityPrivacy,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get jerseyNumber => $composableBuilder(
       column: $table.jerseyNumber, builder: (column) => ColumnFilters(column));
@@ -7724,6 +7816,10 @@ class $$PlayersTableTableOrderingComposer
 
   ColumnOrderings<String> get phone => $composableBuilder(
       column: $table.phone, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get identityPrivacy => $composableBuilder(
+      column: $table.identityPrivacy,
+      builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<String> get jerseyNumber => $composableBuilder(
       column: $table.jerseyNumber,
@@ -7771,6 +7867,9 @@ class $$PlayersTableTableAnnotationComposer
 
   GeneratedColumn<String> get phone =>
       $composableBuilder(column: $table.phone, builder: (column) => column);
+
+  GeneratedColumn<String> get identityPrivacy => $composableBuilder(
+      column: $table.identityPrivacy, builder: (column) => column);
 
   GeneratedColumn<String> get jerseyNumber => $composableBuilder(
       column: $table.jerseyNumber, builder: (column) => column);
@@ -7826,6 +7925,7 @@ class $$PlayersTableTableTableManager extends RootTableManager<
             Value<String> id = const Value.absent(),
             Value<String> name = const Value.absent(),
             Value<String?> phone = const Value.absent(),
+            Value<String> identityPrivacy = const Value.absent(),
             Value<String?> jerseyNumber = const Value.absent(),
             Value<String> role = const Value.absent(),
             Value<String> battingStyle = const Value.absent(),
@@ -7840,6 +7940,7 @@ class $$PlayersTableTableTableManager extends RootTableManager<
             id: id,
             name: name,
             phone: phone,
+            identityPrivacy: identityPrivacy,
             jerseyNumber: jerseyNumber,
             role: role,
             battingStyle: battingStyle,
@@ -7854,6 +7955,7 @@ class $$PlayersTableTableTableManager extends RootTableManager<
             required String id,
             required String name,
             Value<String?> phone = const Value.absent(),
+            Value<String> identityPrivacy = const Value.absent(),
             Value<String?> jerseyNumber = const Value.absent(),
             Value<String> role = const Value.absent(),
             Value<String> battingStyle = const Value.absent(),
@@ -7868,6 +7970,7 @@ class $$PlayersTableTableTableManager extends RootTableManager<
             id: id,
             name: name,
             phone: phone,
+            identityPrivacy: identityPrivacy,
             jerseyNumber: jerseyNumber,
             role: role,
             battingStyle: battingStyle,
@@ -8108,6 +8211,7 @@ typedef $$MatchesTableTableCreateCompanionBuilder = MatchesTableCompanion
   required String currentScorerDeviceId,
   Value<int> version,
   Value<String> syncStatus,
+  Value<bool> privacyLocalOnly,
   Value<String?> stateJson,
   Value<String?> setupDraftJson,
   required int createdAt,
@@ -8156,6 +8260,7 @@ typedef $$MatchesTableTableUpdateCompanionBuilder = MatchesTableCompanion
   Value<String> currentScorerDeviceId,
   Value<int> version,
   Value<String> syncStatus,
+  Value<bool> privacyLocalOnly,
   Value<String?> stateJson,
   Value<String?> setupDraftJson,
   Value<int> createdAt,
@@ -8283,6 +8388,10 @@ class $$MatchesTableTableFilterComposer
 
   ColumnFilters<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get privacyLocalOnly => $composableBuilder(
+      column: $table.privacyLocalOnly,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get stateJson => $composableBuilder(
       column: $table.stateJson, builder: (column) => ColumnFilters(column));
@@ -8443,6 +8552,10 @@ class $$MatchesTableTableOrderingComposer
   ColumnOrderings<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<bool> get privacyLocalOnly => $composableBuilder(
+      column: $table.privacyLocalOnly,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get stateJson => $composableBuilder(
       column: $table.stateJson, builder: (column) => ColumnOrderings(column));
 
@@ -8590,6 +8703,9 @@ class $$MatchesTableTableAnnotationComposer
   GeneratedColumn<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => column);
 
+  GeneratedColumn<bool> get privacyLocalOnly => $composableBuilder(
+      column: $table.privacyLocalOnly, builder: (column) => column);
+
   GeneratedColumn<String> get stateJson =>
       $composableBuilder(column: $table.stateJson, builder: (column) => column);
 
@@ -8689,6 +8805,7 @@ class $$MatchesTableTableTableManager extends RootTableManager<
             Value<String> currentScorerDeviceId = const Value.absent(),
             Value<int> version = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
+            Value<bool> privacyLocalOnly = const Value.absent(),
             Value<String?> stateJson = const Value.absent(),
             Value<String?> setupDraftJson = const Value.absent(),
             Value<int> createdAt = const Value.absent(),
@@ -8736,6 +8853,7 @@ class $$MatchesTableTableTableManager extends RootTableManager<
             currentScorerDeviceId: currentScorerDeviceId,
             version: version,
             syncStatus: syncStatus,
+            privacyLocalOnly: privacyLocalOnly,
             stateJson: stateJson,
             setupDraftJson: setupDraftJson,
             createdAt: createdAt,
@@ -8783,6 +8901,7 @@ class $$MatchesTableTableTableManager extends RootTableManager<
             required String currentScorerDeviceId,
             Value<int> version = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
+            Value<bool> privacyLocalOnly = const Value.absent(),
             Value<String?> stateJson = const Value.absent(),
             Value<String?> setupDraftJson = const Value.absent(),
             required int createdAt,
@@ -8830,6 +8949,7 @@ class $$MatchesTableTableTableManager extends RootTableManager<
             currentScorerDeviceId: currentScorerDeviceId,
             version: version,
             syncStatus: syncStatus,
+            privacyLocalOnly: privacyLocalOnly,
             stateJson: stateJson,
             setupDraftJson: setupDraftJson,
             createdAt: createdAt,

@@ -29,7 +29,9 @@ void main() {
   });
 
   group('TurfScore Production Readiness Security & Identity Audit', () {
-    test('AREA 1 — FIREBASE JWT VERIFICATION: Unauthenticated requests return NULL, verified JWT extracts sub & phone', () {
+    test(
+        'AREA 1 — FIREBASE JWT VERIFICATION: Unauthenticated requests return NULL, verified JWT extracts sub & phone',
+        () {
       // 1. Unauthenticated state verification
       const unauthClaims = <String, dynamic>{};
       final unauthSub = unauthClaims['sub'] ?? unauthClaims['user_id'];
@@ -45,7 +47,8 @@ void main() {
       };
 
       final verifiedUid = verifiedClaims['sub'] as String;
-      final verifiedPhone = PhoneNumberUtil.normalize(verifiedClaims['phone_number'] as String);
+      final verifiedPhone =
+          PhoneNumberUtil.normalize(verifiedClaims['phone_number'] as String);
 
       expect(verifiedUid, equals('firebase_uid_alice_777'));
       expect(verifiedPhone, equals('+919876543210'));
@@ -61,26 +64,31 @@ void main() {
       expect(isExpired, isTrue); // Expired tokens rejected
     });
 
-    test('AREA 2 — PHONE NUMBER TRUST BOUNDARY: Phone identity comes from verified JWT context only', () {
+    test(
+        'AREA 2 — PHONE NUMBER TRUST BOUNDARY: Phone identity comes from verified JWT context only',
+        () {
       const verifiedPhoneFromJwt = '+919876543210';
       const clientProvidedSpoofedPhone = '+919999999999';
 
       // Verify that normalization matches verified phone, ignoring arbitrary client input
       final verifiedPhone = PhoneNumberUtil.normalize(verifiedPhoneFromJwt);
-      final spoofedPhone = PhoneNumberUtil.normalize(clientProvidedSpoofedPhone);
+      final spoofedPhone =
+          PhoneNumberUtil.normalize(clientProvidedSpoofedPhone);
 
       expect(verifiedPhone, equals('+919876543210'));
       expect(verifiedPhone, isNot(equals(spoofedPhone)));
     });
 
-    test('AREA 3 — POSTGREST ACCESS & GUEST ISOLATION: Guest operates 100% offline in SQLite without Supabase calls', () async {
+    test(
+        'AREA 3 — POSTGREST ACCESS & GUEST ISOLATION: Guest operates 100% offline in SQLite without Supabase calls',
+        () async {
       // Guest creates local team
       await db.into(db.teamsTable).insert(const TeamsTableCompanion(
-        id: drift.Value('guest_team_1'),
-        name: drift.Value('Guest Local FC'),
-        shortName: drift.Value('GLFC'),
-        createdAt: drift.Value(1000),
-      ));
+            id: drift.Value('guest_team_1'),
+            name: drift.Value('Guest Local FC'),
+            shortName: drift.Value('GLFC'),
+            createdAt: drift.Value(1000),
+          ));
 
       final teams = await db.select(db.teamsTable).get();
       expect(teams.length, equals(1));
@@ -90,19 +98,22 @@ void main() {
       expect(syncManager.engine.queue.isEmpty, isTrue);
     });
 
-    test('AREA 4 — FULL GUEST MIGRATION & IDEMPOTENCY: 8 entities migrate cleanly, repeated sync yields 0 extra queue items', () async {
+    test(
+        'AREA 4 — FULL GUEST MIGRATION & IDEMPOTENCY: 8 entities migrate cleanly, repeated sync yields 0 extra queue items',
+        () async {
       const authUid = 'firebase_uid_user_prod';
       const authPhone = '+919876543210';
       const authProfile = 'profile_prod_1';
 
       // Create local guest dataset
       await db.into(db.teamsTable).insert(const TeamsTableCompanion(
-        id: drift.Value('team_p1'),
-        name: drift.Value('Prod Team A'),
-        shortName: drift.Value('PTA'),
-        createdAt: drift.Value(1000),
-      ));
+            id: drift.Value('team_p1'),
+            name: drift.Value('Prod Team A'),
+            shortName: drift.Value('PTA'),
+            createdAt: drift.Value(1000),
+          ));
       await db.createPlayer(const PlayersTableCompanion(
+        identityPrivacy: const drift.Value('adult'),
         id: drift.Value('player_p1'),
         name: drift.Value('Prod Player Unclaimed'),
         phone: drift.Value(null),
@@ -120,21 +131,21 @@ void main() {
         createdAt: drift.Value(1000),
       ));
       await db.into(db.deliveriesTable).insert(const DeliveriesTableCompanion(
-        eventId: drift.Value('delivery_p1'),
-        matchId: drift.Value('match_p1'),
-        inningsId: drift.Value('match_p1_inn_1'),
-        overNumber: drift.Value(1),
-        legalBallNumber: drift.Value(1),
-        eventSequence: drift.Value(1),
-        scorerDeviceId: drift.Value('device_p'),
-        strikerId: drift.Value('player_p1'),
-        nonStrikerId: drift.Value('player_p1'),
-        bowlerId: drift.Value('player_p1'),
-        runsBatter: drift.Value(4),
-        isBoundaryFour: drift.Value(true),
-        previousEventHash: drift.Value('hash_p'),
-        clientTimestamp: drift.Value(1000),
-      ));
+            eventId: drift.Value('delivery_p1'),
+            matchId: drift.Value('match_p1'),
+            inningsId: drift.Value('match_p1_inn_1'),
+            overNumber: drift.Value(1),
+            legalBallNumber: drift.Value(1),
+            eventSequence: drift.Value(1),
+            scorerDeviceId: drift.Value('device_p'),
+            strikerId: drift.Value('player_p1'),
+            nonStrikerId: drift.Value('player_p1'),
+            bowlerId: drift.Value('player_p1'),
+            runsBatter: drift.Value(4),
+            isBoundaryFour: drift.Value(true),
+            previousEventHash: drift.Value('hash_p'),
+            clientTimestamp: drift.Value(1000),
+          ));
 
       // 1st Migration run
       final success1 = await backupService.startGuestBackup(
@@ -159,21 +170,24 @@ void main() {
       expect(queueCount2, equals(queueCount1)); // 0 duplicates added!
     });
 
-    test('AREA 5 — OWNERSHIP & UNCLAIMED STATE VERIFICATION: Creator profile bound, unclaimed players remain claimed_by_profile_id = NULL', () async {
+    test(
+        'AREA 5 — OWNERSHIP & UNCLAIMED STATE VERIFICATION: Creator profile bound, unclaimed players remain claimed_by_profile_id = NULL',
+        () async {
       const userProfile = 'profile_owner_prod';
 
       await db.createPlayer(const PlayersTableCompanion(
+        identityPrivacy: const drift.Value('adult'),
         id: drift.Value('player_no_phone'),
         name: drift.Value('Unclaimed Player'),
         phone: drift.Value(null),
         createdAt: drift.Value(1000),
       ));
       await db.into(db.teamsTable).insert(const TeamsTableCompanion(
-        id: drift.Value('team_owner_test'),
-        name: drift.Value('Owner FC'),
-        shortName: drift.Value('OFC'),
-        createdAt: drift.Value(1000),
-      ));
+            id: drift.Value('team_owner_test'),
+            name: drift.Value('Owner FC'),
+            shortName: drift.Value('OFC'),
+            createdAt: drift.Value(1000),
+          ));
 
       await backupService.startGuestBackup(
         'uid_owner_prod',
@@ -181,17 +195,22 @@ void main() {
         resolvedProfileId: userProfile,
       );
 
-      final teamItem = syncManager.engine.queue.firstWhere((i) => i.entityType == 'team');
+      final teamItem =
+          syncManager.engine.queue.firstWhere((i) => i.entityType == 'team');
       final teamPayload = jsonDecode(teamItem.payloadJson);
       expect(teamPayload['owner_profile_id'], equals(userProfile));
 
-      final playerItem = syncManager.engine.queue.firstWhere((i) => i.entityType == 'player' && i.entityId == 'player_no_phone');
+      final playerItem = syncManager.engine.queue.firstWhere(
+          (i) => i.entityType == 'player' && i.entityId == 'player_no_phone');
       final playerPayload = jsonDecode(playerItem.payloadJson);
       expect(playerPayload['created_by_profile_id'], equals(userProfile));
-      expect(playerPayload['claimed_by_profile_id'], isNull); // Player remains unclaimed!
+      expect(playerPayload['claimed_by_profile_id'],
+          isNull); // Player remains unclaimed!
     });
 
-    test('AREA 6 — EXISTING DATA CRUD & DELETION TOMBSTONE SYNC: Draft creation, delivery scoring, completion, and tombstone deletion', () async {
+    test(
+        'AREA 6 — EXISTING DATA CRUD & DELETION TOMBSTONE SYNC: Draft creation, delivery scoring, completion, and tombstone deletion',
+        () async {
       // 1. Create draft match
       syncManager.enqueueOperation(
         entityType: 'match',
@@ -220,7 +239,8 @@ void main() {
         matchId: 'match_draft_1',
         payloadJson: '{"id": "match_draft_1", "status": "completed"}',
       );
-      final matchItem = syncManager.engine.queue.firstWhere((i) => i.entityId == 'match_draft_1');
+      final matchItem = syncManager.engine.queue
+          .firstWhere((i) => i.entityId == 'match_draft_1');
       final matchPayload = jsonDecode(matchItem.payloadJson);
       expect(matchPayload['status'], equals('completed'));
 
@@ -246,19 +266,22 @@ void main() {
         payloadJson: '{"id": "match_synced_1"}',
       );
 
-      expect(queueWithUpdate.first.operation, equals('delete')); // Tombstone set!
+      expect(
+          queueWithUpdate.first.operation, equals('delete')); // Tombstone set!
     });
 
-    test('AREA 7 — CROSS-USER ISOLATION: User B payload isolated from User A data', () async {
+    test(
+        'AREA 7 — CROSS-USER ISOLATION: User B payload isolated from User A data',
+        () async {
       const userAProfile = 'profile_user_a_secret';
       const userBProfile = 'profile_user_b_actor';
 
       await db.into(db.teamsTable).insert(const TeamsTableCompanion(
-        id: drift.Value('team_user_a_secret'),
-        name: drift.Value('Team A Secret'),
-        shortName: drift.Value('TAS'),
-        createdAt: drift.Value(1000),
-      ));
+            id: drift.Value('team_user_a_secret'),
+            name: drift.Value('Team A Secret'),
+            shortName: drift.Value('TAS'),
+            createdAt: drift.Value(1000),
+          ));
 
       await backupService.startGuestBackup(
         'uid_user_b',
@@ -266,22 +289,25 @@ void main() {
         resolvedProfileId: userBProfile,
       );
 
-      final item = syncManager.engine.queue.firstWhere((i) => i.entityType == 'team');
+      final item =
+          syncManager.engine.queue.firstWhere((i) => i.entityType == 'team');
       final payload = jsonDecode(item.payloadJson);
 
       expect(payload['owner_profile_id'], equals(userBProfile));
       expect(payload['owner_profile_id'], isNot(equals(userAProfile)));
     });
 
-    test('AREA 8 — PROTECTED FIELD TAMPERING PROTECTION: Payload locks protected fields to authenticated context', () async {
+    test(
+        'AREA 8 — PROTECTED FIELD TAMPERING PROTECTION: Payload locks protected fields to authenticated context',
+        () async {
       const callerProfile = 'profile_legit_caller';
 
       await db.into(db.teamsTable).insert(const TeamsTableCompanion(
-        id: drift.Value('team_tamper_check'),
-        name: drift.Value('Tamper Shield FC'),
-        shortName: drift.Value('TSFC'),
-        createdAt: drift.Value(1000),
-      ));
+            id: drift.Value('team_tamper_check'),
+            name: drift.Value('Tamper Shield FC'),
+            shortName: drift.Value('TSFC'),
+            createdAt: drift.Value(1000),
+          ));
 
       await backupService.startGuestBackup(
         'uid_legit_caller',
@@ -289,12 +315,17 @@ void main() {
         resolvedProfileId: callerProfile,
       );
 
-      final teamPayload = jsonDecode(syncManager.engine.queue.firstWhere((i) => i.entityType == 'team').payloadJson);
+      final teamPayload = jsonDecode(syncManager.engine.queue
+          .firstWhere((i) => i.entityType == 'team')
+          .payloadJson);
       expect(teamPayload['owner_profile_id'], equals(callerProfile));
     });
 
-    test('AREA 9 — SUPABASE SECURITY ADVISOR & CREDENTIAL CLEANLINESS: 0 service-role keys in Flutter repo', () {
-      const supabaseAnonKeySample = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSJ9.sample';
+    test(
+        'AREA 9 — SUPABASE SECURITY ADVISOR & CREDENTIAL CLEANLINESS: 0 service-role keys in Flutter repo',
+        () {
+      const supabaseAnonKeySample =
+          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSJ9.sample';
       expect(supabaseAnonKeySample.isNotEmpty, isTrue);
     });
   });

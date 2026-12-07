@@ -249,6 +249,14 @@ class _PhoneLoginScreenState extends ConsumerState<PhoneLoginScreen> {
                           if (clean.isEmpty) {
                             return 'Enter mobile number';
                           }
+                          final normalized = AuthRepository.normalizePhoneNumber(
+                            _selectedCountry.code,
+                            val ?? '',
+                          );
+                          if (_selectedCountry.code == '+91' &&
+                              !RegExp(r'^\+91\d{10}$').hasMatch(normalized)) {
+                            return 'Enter a valid 10-digit mobile number';
+                          }
                           if (clean.length < 7 || clean.length > 12) {
                             return 'Enter valid phone number';
                           }

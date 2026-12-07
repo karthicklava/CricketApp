@@ -1,8 +1,12 @@
+import 'privacy_policy_screen.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/auth/account_deletion_client.dart';
 import '../../core/auth/auth_notifier.dart';
 import '../../core/auth/auth_state.dart';
 import '../../core/config/feature_flags.dart';
@@ -31,6 +35,138 @@ class ProfileScreen extends ConsumerWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Support email copied')),
     );
+  }
+
+  Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
+    const endpoint = String.fromEnvironment('ACCOUNT_DELETION_URL');
+    final uri = Uri.tryParse(endpoint.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Account deletion is not available yet.')),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete TurfScore account?'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'This permanently deletes your account, phone link, profile, preferences and notification settings. '
+            'Eligible completed matches may remain, and the player name recorded in those scorecards may still be visible to authorized participants. '
+            'Your account link, phone number, playing preferences and jersey details are removed from the retained player record. '
+            'Drafts, incomplete matches and matches without another verified participant are removed. '
+            'Unsynced guest data stays on this device. Backing it up is optional. '
+            'You will verify your phone again before submitting this request.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.wicketRed),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final phone = FirebaseAuth.instance.currentUser?.phoneNumber;
+    if (phone == null || phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Sign in with a verified phone to continue.')),
+      );
+      return;
+    }
+
+    final jobId = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeletionOtpDialog(phoneNumber: phone, endpoint: uri),
+    );
+    if (!context.mounted || jobId == null) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Deletion request received'),
+        content: Text(
+          'Your request is queued for secure processing. You will be signed out on this device now. '
+          'This does not mean deletion is complete. Verified requests are processed within 30 calendar days. '
+          'Request reference: $jobId',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+
+    final signedOut =
+        await ref.read(authNotifierProvider.notifier).signOutAfterDeletion();
+    if (!context.mounted) return;
+    context.go('/welcome');
+    if (!signedOut) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'You have been signed out locally. Account deletion is still processing.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openPrivacyPolicy(BuildContext context) async {
+    const policyUrl = String.fromEnvironment('PRIVACY_POLICY_URL');
+    final uri = Uri.tryParse(policyUrl.trim());
+    final configured =
+        uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+    if (configured) {
+      try {
+        if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+      } on PlatformException {
+        // Show the same fallback when the device cannot open the link.
+      }
+    }
+    if (!context.mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+    );
+  }
+
+  Future<void> _promptForStatistics(BuildContext context) async {
+    final signIn = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Sign in to track your statistics'),
+        content: const Text(
+          'Sign in so TurfScore can match your player profile to your batting, '
+          'bowling and fielding records. You can still view match scorecards as a guest.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Sign In'),
+          ),
+        ],
+      ),
+    );
+    if (signIn == true && context.mounted) context.push('/auth/phone');
   }
 
   Color _parseColor(String hex) {
@@ -297,7 +433,8 @@ class ProfileScreen extends ConsumerWidget {
             ),
             onPressed: () async {
               Navigator.pop(ctx);
-              final signedOut = await ref.read(authNotifierProvider.notifier).signOut();
+              final signedOut =
+                  await ref.read(authNotifierProvider.notifier).signOut();
               if (!context.mounted) return;
               if (signedOut) {
                 context.go('/welcome');
@@ -448,8 +585,12 @@ class ProfileScreen extends ConsumerWidget {
                 _profileOption(
                     Icons.bar_chart_rounded,
                     'My Statistics',
-                    'Batting, bowling and fielding',
-                    () => context.push('/profile/stats')),
+                    isGuest
+                        ? 'Sign in to track your statistics'
+                        : 'Batting, bowling and fielding',
+                    isGuest
+                        ? () => _promptForStatistics(context)
+                        : () => context.push('/profile/stats')),
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 _profileOption(
                     Icons.sports_cricket_rounded,
@@ -530,15 +671,37 @@ class ProfileScreen extends ConsumerWidget {
           AppCard(
             padding: EdgeInsets.zero,
             elevated: false,
-            child: _profileOption(
-              Icons.mail_outline_rounded,
-              'Contact support',
-              _supportEmail,
-              () => _contactSupport(context),
+            child: Column(
+              children: [
+                _profileOption(
+                  Icons.mail_outline_rounded,
+                  'Contact support',
+                  _supportEmail,
+                  () => _contactSupport(context),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                _profileOption(
+                  Icons.privacy_tip_outlined,
+                  'Privacy Policy',
+                  'How TurfScore handles your data',
+                  () => _openPrivacyPolicy(context),
+                ),
+              ],
             ),
           ),
           if (isAuthenticated) ...[
             const SizedBox(height: 20),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.wicketRed,
+                side: const BorderSide(color: AppColors.wicketRed),
+                minimumSize: const Size(double.infinity, AppCtaStyle.height),
+              ),
+              icon: const Icon(Icons.delete_forever_outlined, size: 18),
+              label: const Text('Delete Account'),
+              onPressed: () => _deleteAccount(context, ref),
+            ),
+            const SizedBox(height: 10),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: AppColors.wicketRed,
@@ -582,4 +745,171 @@ class ProfileScreen extends ConsumerWidget {
       onTap: onTap,
     );
   }
+}
+
+class _DeletionOtpDialog extends StatefulWidget {
+  const _DeletionOtpDialog({required this.phoneNumber, required this.endpoint});
+
+  final String phoneNumber;
+  final Uri endpoint;
+
+  @override
+  State<_DeletionOtpDialog> createState() => _DeletionOtpDialogState();
+}
+
+class _DeletionOtpDialogState extends State<_DeletionOtpDialog> {
+  final _code = TextEditingController();
+  String? _verificationId;
+  String? _error;
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sendCode());
+  }
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendCode() async {
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: widget.phoneNumber,
+        timeout: const Duration(seconds: 60),
+        verificationCompleted: (credential) => _submitCredential(credential),
+        verificationFailed: (exception) {
+          if (!mounted) return;
+          setState(() {
+            _sending = false;
+            _error = exception.message ?? 'Phone verification could not start.';
+          });
+        },
+        codeSent: (id, _) {
+          if (!mounted) return;
+          setState(() {
+            _verificationId = id;
+            _sending = false;
+          });
+        },
+        codeAutoRetrievalTimeout: (id) {
+          if (mounted && _verificationId == null) {
+            setState(() => _verificationId = id);
+          }
+        },
+      );
+    } on FirebaseAuthException catch (exception) {
+      if (mounted)
+        setState(() {
+          _sending = false;
+          _error = exception.message ?? 'Phone verification could not start.';
+        });
+    }
+  }
+
+  Future<void> _verifyCode() async {
+    final id = _verificationId;
+    if (id == null || _code.text.trim().isEmpty) {
+      setState(
+          () => _error = 'Enter the verification code sent to your phone.');
+      return;
+    }
+    final credential = PhoneAuthProvider.credential(
+      verificationId: id,
+      smsCode: _code.text.trim(),
+    );
+    await _submitCredential(credential);
+  }
+
+  Future<void> _submitCredential(PhoneAuthCredential credential) async {
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw FirebaseAuthException(code: 'user-not-found');
+      await user.reauthenticateWithCredential(credential);
+      final token = await user.getIdToken(true);
+      if (token == null || token.isEmpty) {
+        throw FirebaseAuthException(code: 'invalid-user-token');
+      }
+      final client = AccountDeletionClient(Dio(), widget.endpoint);
+      final jobId = await client.request(token);
+      if (mounted) Navigator.pop(context, jobId);
+    } on AccountDeletionException catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = exception.reason ==
+                AccountDeletionFailure.freshAuthenticationRequired
+            ? 'Verification expired. Request a new code and try again.'
+            : 'The request could not be submitted. Please try again later.';
+      });
+    } on FirebaseAuthException catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = exception.message ?? 'Phone verification failed.';
+      });
+    } on DioException {
+      if (mounted)
+        setState(() {
+          _sending = false;
+          _error = 'Network unavailable. Check your connection and try again.';
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Verify your phone'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('We will send a code to ${widget.phoneNumber}.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _code,
+              keyboardType: TextInputType.number,
+              autofillHints: const [AutofillHints.oneTimeCode],
+              decoration: const InputDecoration(
+                labelText: 'Verification code',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
+            if (_sending)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: CircularProgressIndicator(),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _sending ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: _sending ? null : _sendCode,
+            child: const Text('Resend'),
+          ),
+          FilledButton(
+            onPressed: _sending ? null : _verifyCode,
+            child: const Text('Verify & Delete'),
+          ),
+        ],
+      );
 }

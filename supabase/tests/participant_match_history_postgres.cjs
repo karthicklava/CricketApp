@@ -187,7 +187,16 @@ async function main() {
     assert.ok((await db.query('select deleted_at from matches where id=$1', [draft])).rows[0].deleted_at);
     assert.equal((await db.query('select deleted_at from matches where id=$1', [completed])).rows[0].deleted_at, null);
     await db.exec(readMigration('20261204120000_reconcile_guest_players_by_verified_phone.sql'));
+    // Production lacked the players.id default even though staging had it.
+    await db.exec('ALTER TABLE public.players ALTER COLUMN id DROP DEFAULT');
     const arjunPhone = '+15550000045';
+    await signIn('arjun-registered', arjunPhone);
+    await assert.rejects(
+      db.query("select complete_player_profile_setup_rpc('Arjun Kumar','allRounder','rightHand','rightArmSpin')"),
+      { code: '23502', table: 'players', column: 'id' },
+    );
+    await db.exec('reset role');
+    await db.exec(readMigration('20261205090000_restore_player_id_default.sql'));
     await signIn('arjun-registered', arjunPhone);
     const arjun = (await db.query(
       "select complete_player_profile_setup_rpc('Arjun Kumar','allRounder','rightHand','rightArmSpin') as result",
@@ -259,6 +268,43 @@ async function main() {
     [historicalMatches])).rows, [5, 3, 2, 1].map((matches, index) => ({
       created_by_profile_id: id(101 + index), matches,
     })));
+    await db.exec(readMigration('20261205093000_add_registered_player_phone_lookup.sql'));
+    const profileWithoutPlayer = id(97);
+    const repairPhone = '+15550000097';
+    await db.exec('reset role');
+    await db.query(`insert into profiles(id,firebase_uid,phone_normalized,display_name)
+      values ($1,'canonical-repair',$2,'Backfilled player')`, [profileWithoutPlayer, repairPhone]);
+    await signIn('canonical-repair', repairPhone);
+    const lookupOwnProfile = async () => (await db.query(
+      'select find_registered_player_by_phone_rpc($1) as result', [repairPhone])).rows[0].result;
+    assert.deepEqual(await lookupOwnProfile(), { found: false });
+    const { rows: [repair] } = await db.query(
+      'select sync_user_identity_rpc($1,$2) as result', [repairPhone, 'Backfilled player'],
+    );
+    assert.equal(repair.result.profile_id, profileWithoutPlayer);
+    const repairedLookup = await lookupOwnProfile();
+    assert.equal(repairedLookup.found, true);
+    const { rows: [repeatRepair] } = await db.query(
+      'select sync_user_identity_rpc($1,$2) as result', [repairPhone, 'Backfilled player'],
+    );
+    assert.equal((await lookupOwnProfile()).player_id, repairedLookup.player_id);
+    assert.equal(repeatRepair.result.profile_id, repair.result.profile_id);
+    assert.equal((await db.query(
+      'select count(*)::int as count from players where claimed_by_profile_id=$1 and deleted_at is null',
+      [profileWithoutPlayer],
+    )).rows[0].count, 1);
+
+    await signIn('owner', '+15550000001');
+    const findRegistered = async (phone) => (await db.query(
+      'select find_registered_player_by_phone_rpc($1) as result', [phone])).rows[0].result;
+    const found = await findRegistered(arjunPhone);
+    assert.equal(found.player_id, arjun.player_id);
+    assert.equal(found.display_name, 'Arjun Kumar');
+    assert.deepEqual(await findRegistered(arjunPhone.slice(-10)), { found: false });
+    assert.deepEqual(await findRegistered('+4475550000045'), { found: false });
+    await db.exec('reset role; set role anon');
+    await assert.rejects(() => findRegistered(arjunPhone), { code: '42501' });
+    await db.exec('reset role');
     await db.exec(readFileSync('supabase/checks/guest_identity_production_preflight.sql', 'utf8'));
     console.log('Participant scorecard access, verified phone history, and isolation checks passed.');
   } finally {

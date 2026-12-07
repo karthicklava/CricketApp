@@ -43,6 +43,27 @@ class CloudIdentityRepository {
 
   bool get isAvailable => _client != null && SupabaseService.isInitialized;
 
+  /// Returns whether the signed-in profile already has its canonical player.
+  /// `null` means the check could not be completed, so callers should retry
+  /// later instead of creating identity data based on an uncertain read.
+  Future<bool?> hasCanonicalPlayer(String profileId) async {
+    if (!isAvailable) return null;
+    try {
+      final player = await _client!
+          .from('players')
+          .select('id')
+          .eq('claimed_by_profile_id', profileId)
+          .filter('deleted_at', 'is', null)
+          .limit(1)
+          .maybeSingle();
+      return player != null;
+    } catch (error) {
+      debugPrint(
+          '[TurfScore:CloudIdentityRepo] Canonical player check unavailable: ${error.runtimeType}');
+      return null;
+    }
+  }
+
   /// Synchronizes identity and claims historical player records via atomic RPC.
   Future<CloudIdentityResult?> syncUserIdentity({
     String? firebaseUid,
@@ -51,12 +72,14 @@ class CloudIdentityRepository {
   }) async {
     final normalizedPhone = PhoneNumberUtil.normalize(rawPhone);
     if (normalizedPhone.isEmpty) {
-      debugPrint('[TurfScore:CloudIdentityRepo] Warning: Invalid or empty phone number.');
+      debugPrint(
+          '[TurfScore:CloudIdentityRepo] Warning: Invalid or empty phone number.');
       return null;
     }
 
     if (!isAvailable) {
-      debugPrint('[TurfScore:CloudIdentityRepo] Supabase client offline. Skipping identity sync.');
+      debugPrint(
+          '[TurfScore:CloudIdentityRepo] Supabase client offline. Skipping identity sync.');
       return null;
     }
 
@@ -75,7 +98,8 @@ class CloudIdentityRepository {
       final map = Map<String, dynamic>.from(response as Map);
       return CloudIdentityResult.fromJson(map);
     } catch (e, stack) {
-      debugPrint('[TurfScore:CloudIdentityRepo] Error during syncUserIdentity: $e\n$stack');
+      debugPrint(
+          '[TurfScore:CloudIdentityRepo] Error during syncUserIdentity: $e\n$stack');
       return null;
     }
   }
@@ -93,7 +117,8 @@ class CloudIdentityRepository {
           .maybeSingle();
       return response;
     } catch (e) {
-      debugPrint('[TurfScore:CloudIdentityRepo] Search player by phone warning: $e');
+      debugPrint(
+          '[TurfScore:CloudIdentityRepo] Search player by phone warning: $e');
       return null;
     }
   }

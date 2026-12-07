@@ -24,7 +24,9 @@ void main() {
     });
 
     // TEST 1: SocketException -> retry_pending
-    test('TEST 1: SocketException sets status to retry_pending and not permanent_failure', () async {
+    test(
+        'TEST 1: SocketException sets status to retry_pending and not permanent_failure',
+        () async {
       final delId = const Uuid().v4();
       engine.enqueueOperation(
         entityType: 'delivery',
@@ -37,7 +39,8 @@ void main() {
       await engine.processQueue(
         isOnline: true,
         syncItemHandler: (item) async {
-          throw Exception("ClientException with SocketException: Failed host lookup: 'qhrelkrwaqubekbluqlv.supabase.co'");
+          throw Exception(
+              "ClientException with SocketException: Failed host lookup: 'qhrelkrwaqubekbluqlv.supabase.co'");
         },
       );
 
@@ -67,7 +70,9 @@ void main() {
     });
 
     // TEST 3 & TEST 4: retry timer fires -> processQueue starts
-    test('TEST 3 & 4: retry timer fires and triggers onRetryWakeup callback to restart processQueue', () async {
+    test(
+        'TEST 3 & 4: retry timer fires and triggers onRetryWakeup callback to restart processQueue',
+        () async {
       final completer = Completer<String>();
       engine.onRetryWakeup = ({required String reason}) {
         completer.complete(reason);
@@ -94,7 +99,8 @@ void main() {
     });
 
     // TEST 5: retry_pending becomes eligible after nextRetryAt
-    test('TEST 5: retry_pending becomes eligible after nextRetryAt arrives', () async {
+    test('TEST 5: retry_pending becomes eligible after nextRetryAt arrives',
+        () async {
       final delId = const Uuid().v4();
       engine.enqueueOperation(
         entityType: 'delivery',
@@ -114,11 +120,16 @@ void main() {
       // Accelerate / time passes
       engine.accelerateRetries(reason: 'network_restored');
       expect(engine.queue.first.nextRetryAt, isNotNull);
-      expect(engine.queue.first.nextRetryAt! <= DateTime.now().millisecondsSinceEpoch, isTrue);
+      expect(
+          engine.queue.first.nextRetryAt! <=
+              DateTime.now().millisecondsSinceEpoch,
+          isTrue);
     });
 
     // TEST 6 & TEST 7: 5 consecutive network failures -> eventual success on attempt 6
-    test('TEST 6 & 7: 5 consecutive network failures eventually succeed upon recovery', () async {
+    test(
+        'TEST 6 & 7: 5 consecutive network failures eventually succeed upon recovery',
+        () async {
       final delId = const Uuid().v4();
       engine.enqueueOperation(
         entityType: 'delivery',
@@ -134,7 +145,8 @@ void main() {
           isOnline: true,
           syncItemHandler: (item) async {
             attempts++;
-            throw Exception("ClientException with SocketException: Failed host lookup");
+            throw Exception(
+                "ClientException with SocketException: Failed host lookup");
           },
         );
         expect(engine.queue.first.status, equals('retry_pending'));
@@ -157,14 +169,17 @@ void main() {
     });
 
     // TEST 8: timer wakeup while worker is active sets _needsAnotherPass=true
-    test('TEST 8: requestAnotherPass while worker is syncing sets needsAnotherPass', () async {
+    test(
+        'TEST 8: requestAnotherPass while worker is syncing sets needsAnotherPass',
+        () async {
       expect(engine.needsAnotherPass, isFalse);
       engine.requestAnotherPass(reason: 'retry_wakeup_during_worker');
       expect(engine.needsAnotherPass, isTrue);
     });
 
     // TEST 9: multiple delivery items are processed sequentially
-    test('TEST 9: multiple delivery items are processed sequentially in loop', () async {
+    test('TEST 9: multiple delivery items are processed sequentially in loop',
+        () async {
       final order = <String>[];
       for (int i = 1; i <= 5; i++) {
         final id = const Uuid().v4();
@@ -191,7 +206,9 @@ void main() {
     });
 
     // TEST 10: no retry_pending item remains permanently idle after timer fires
-    test('TEST 10: accelerating retries clears idle state and allows full drain', () async {
+    test(
+        'TEST 10: accelerating retries clears idle state and allows full drain',
+        () async {
       final id = const Uuid().v4();
       engine.enqueueOperation(
         entityType: 'delivery',
@@ -217,7 +234,9 @@ void main() {
     });
 
     // TEST 11: timer is not accidentally cancelled by another enqueue
-    test('TEST 11: enqueueOperation does not cancel pending queue state or wipe retry_pending', () {
+    test(
+        'TEST 11: enqueueOperation does not cancel pending queue state or wipe retry_pending',
+        () {
       final id1 = const Uuid().v4();
       engine.enqueueOperation(
         entityType: 'delivery',
@@ -241,7 +260,9 @@ void main() {
     });
 
     // TEST 12: final-race check catches a delivery added immediately before worker shutdown
-    test('TEST 12: final-race protection processes newly added items via requestAnotherPass', () async {
+    test(
+        'TEST 12: final-race protection processes newly added items via requestAnotherPass',
+        () async {
       int processedCount = 0;
       final id1 = const Uuid().v4();
       engine.enqueueOperation(
@@ -278,7 +299,8 @@ void main() {
     });
   });
 
-  group('PART 8, 9, 10: Match Players Local Discovery & Guest Migration Audit', () {
+  group('PART 8, 9, 10: Match Players Local Discovery & Guest Migration Audit',
+      () {
     late AppDatabase db;
     late SyncManager syncManager;
     late GuestBackupService backupService;
@@ -294,7 +316,9 @@ void main() {
       await db.close();
     });
 
-    test('Starting squads in teamASquadJson and teamBSquadJson produce 6 discovered match_players and enqueue correctly', () async {
+    test(
+        'Starting squads in teamASquadJson and teamBSquadJson produce 6 discovered match_players and enqueue correctly',
+        () async {
       final teamAId = const Uuid().v4();
       final teamBId = const Uuid().v4();
       final matchId = const Uuid().v4();
@@ -312,6 +336,7 @@ void main() {
       // Create players
       for (final p in [...squadA, ...squadB]) {
         await db.createPlayer(PlayersTableCompanion.insert(
+          identityPrivacy: const drift.Value('adult'),
           id: p,
           name: 'Player $p',
           createdAt: 1000,
@@ -357,13 +382,19 @@ void main() {
       // Verify matchSquadMembers is exactly 6!
       expect(discovered.matchSquadMembers.length, equals(6));
 
-      final teamAMembers = discovered.matchSquadMembers.where((s) => s.teamId == teamAId).toList();
-      final teamBMembers = discovered.matchSquadMembers.where((s) => s.teamId == teamBId).toList();
+      final teamAMembers = discovered.matchSquadMembers
+          .where((s) => s.teamId == teamAId)
+          .toList();
+      final teamBMembers = discovered.matchSquadMembers
+          .where((s) => s.teamId == teamBId)
+          .toList();
 
       expect(teamAMembers.length, equals(3));
       expect(teamBMembers.length, equals(3));
-      expect(teamAMembers.map((s) => s.playerId).toSet(), equals(squadA.toSet()));
-      expect(teamBMembers.map((s) => s.playerId).toSet(), equals(squadB.toSet()));
+      expect(
+          teamAMembers.map((s) => s.playerId).toSet(), equals(squadA.toSet()));
+      expect(
+          teamBMembers.map((s) => s.playerId).toSet(), equals(squadB.toSet()));
 
       // Start guest backup
       final success = await backupService.startGuestBackup(
@@ -374,7 +405,9 @@ void main() {
 
       expect(success, isTrue);
 
-      final enqueuedMatchPlayers = syncManager.engine.queue.where((i) => i.entityType == 'match_player').toList();
+      final enqueuedMatchPlayers = syncManager.engine.queue
+          .where((i) => i.entityType == 'match_player')
+          .toList();
       expect(enqueuedMatchPlayers.length, equals(6));
 
       for (final mp in enqueuedMatchPlayers) {

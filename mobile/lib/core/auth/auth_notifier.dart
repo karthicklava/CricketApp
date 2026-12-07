@@ -3,17 +3,22 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../main.dart';
 import '../../data/local/scoring_store_scope.dart';
+import '../services/analytics_service.dart';
+import '../services/crashlytics_service.dart';
 import '../services/push_notification_service.dart';
 import 'auth_repository.dart';
 import 'auth_state.dart';
 
-final Provider<AuthRepository> authRepositoryProvider = Provider<AuthRepository>((ref) {
+final Provider<AuthRepository> authRepositoryProvider =
+    Provider<AuthRepository>((ref) {
   final prefs = ref.watch(sharedPrefsProvider);
   final stores = ref.watch(scoringStoreScopeProvider);
-  if (stores == null) return AuthRepository(prefs, db: ref.watch(databaseProvider));
+  if (stores == null)
+    return AuthRepository(prefs, db: ref.watch(databaseProvider));
   return AuthRepository(
     prefs,
-    accountDatabase: (uid) => stores.databaseFor(ScoringStoreScope.account(uid)),
+    accountDatabase: (uid) =>
+        stores.databaseFor(ScoringStoreScope.account(uid)),
     usesAccountScopedStorage: true,
   );
 });
@@ -40,7 +45,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       _ref?.read(pushNotificationServiceProvider).registerDevice();
     } catch (e) {
-      debugPrint('[TurfScore:AuthNotifier] Push registration warning on login: $e');
+      debugPrint(
+          '[TurfScore:AuthNotifier] Push registration warning on login: $e');
     }
   }
 
@@ -115,6 +121,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         onAutoVerified: (authUser) async {
           await _recordGuestBackupIntent(authUser);
           state = AuthState.authenticated(authUser);
+          AnalyticsService.logLoginSuccess(mode: 'authenticated');
           if (!completer.isCompleted) completer.complete(true);
         },
       );
@@ -144,7 +151,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
     if (verificationId == null || verificationId.isEmpty) {
       state = state.copyWith(
-        errorMessage: 'Verification session expired. Please request a new code.',
+        errorMessage:
+            'Verification session expired. Please request a new code.',
       );
       return false;
     }
@@ -159,6 +167,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       await _recordGuestBackupIntent(user);
       state = AuthState.authenticated(user);
       _onAuthenticated();
+      AnalyticsService.logLoginSuccess(mode: 'authenticated');
       return true;
     } catch (e) {
       state = state.copyWith(
@@ -203,6 +212,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       state = AuthState.authenticated(updatedUser);
       _onAuthenticated();
+      AnalyticsService.logOnboardingCompleted(role: playingDetails?['p_role']);
       return true;
     } catch (e) {
       state = state.copyWith(
@@ -221,7 +231,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       await _repository.ensureCanSignOut();
       try {
-        await _ref?.read(pushNotificationServiceProvider).deactivateCurrentDevice();
+        await _ref
+            ?.read(pushNotificationServiceProvider)
+            .deactivateCurrentDevice();
       } catch (error) {
         debugPrint('[TurfScore:AuthNotifier] Push deactivation failed: $error');
       }
@@ -234,14 +246,65 @@ class AuthNotifier extends StateNotifier<AuthState> {
         stores?.resumeAccountSync(uid);
         rethrow;
       }
+      await AnalyticsService.clearAuthenticatedUser();
+      await CrashlyticsService.clearTelemetryIdentity();
       state = AuthState.unauthenticated();
       return true;
     } catch (error) {
-      debugPrint('[TurfScore:AuthNotifier] Sign-out failed: ${error.runtimeType}');
+      debugPrint(
+          '[TurfScore:AuthNotifier] Sign-out failed: ${error.runtimeType}');
       state = state.copyWith(
         isLoading: false,
-        errorMessage: error is StateError ? error.message : 'Sign out failed. Try again.',
+        errorMessage:
+            error is StateError ? error.message : 'Sign out failed. Try again.',
       );
+      return false;
+    }
+  }
+
+  /// Immediately removes a deletion-requesting account from this device.
+  /// Unlike ordinary sign-out, this preserves its local database in place and
+  /// never resumes its synchronization queue.
+  Future<bool> signOutAfterDeletion() async {
+    final uid = state.user?.id;
+    state = state.copyWith(isLoading: true, clearErrorMessage: true);
+
+    if (uid != null) {
+      try {
+        final stores = _ref?.read(scoringStoreScopeProvider);
+        await stores?.pauseAccountSync(uid);
+      } catch (error) {
+        debugPrint(
+          '[TurfScore:AuthNotifier] Could not pause sync for deletion: ${error.runtimeType}',
+        );
+      }
+      try {
+        final pushService = _ref?.read(pushNotificationServiceProvider);
+        await pushService?.deactivateCurrentDevice();
+      } catch (error) {
+        debugPrint(
+          '[TurfScore:AuthNotifier] Push deactivation after deletion failed: ${error.runtimeType}',
+        );
+      }
+    }
+
+    try {
+      if (uid == null || uid.isEmpty) {
+        throw StateError(
+            'The deleting account could not be identified locally.');
+      }
+      await _repository.signOutAfterDeletion(uid);
+      await AnalyticsService.clearAuthenticatedUser();
+      await CrashlyticsService.clearTelemetryIdentity();
+      state = AuthState.unauthenticated();
+      return true;
+    } catch (error) {
+      // The repository persists a pending-deletion fence before touching
+      // Firebase, so a restart will retry sign-out rather than restore access.
+      debugPrint(
+        '[TurfScore:AuthNotifier] Local sign-out after deletion failed: ${error.runtimeType}',
+      );
+      state = AuthState.unauthenticated();
       return false;
     }
   }

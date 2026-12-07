@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cricket_scorer/core/theme.dart';
 import 'package:cricket_scorer/data/local/database.dart';
+import 'package:cricket_scorer/core/privacy/player_identity_privacy.dart';
 import 'package:cricket_scorer/presentation/common/widgets/sports_ui.dart';
 
 /// Reusable team card widget ensuring consistent responsive layout,
@@ -46,6 +47,7 @@ class TeamCard extends StatelessWidget {
         bowlingStyle: '',
         isCaptain: false,
         isWicketKeeper: false,
+        identityPrivacy: PlayerIdentityPrivacy.unclassified,
         createdAt: 0,
         syncStatus: '',
       ),
@@ -157,7 +159,10 @@ class TeamCard extends StatelessWidget {
                                   ),
                                 ),
                                 TextSpan(
-                                  text: captain.name,
+                                  text: PlayerIdentityPrivacy.isCloudEligible(
+                                          captain.identityPrivacy)
+                                      ? captain.name
+                                      : 'Private Player',
                                   style: const TextStyle(
                                     fontSize: 12,
                                     color: Color(0xFF374151),

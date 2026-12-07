@@ -1,10 +1,12 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const allowedOrigins = new Set(
+  (Deno.env.get("ALLOWED_ORIGINS") ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter((origin) => origin && origin !== "*" && origin !== "null"),
+);
 
 interface IdentitySyncRequest {
   firebaseToken?: string;
@@ -13,6 +15,19 @@ interface IdentitySyncRequest {
 }
 
 serve(async (req) => {
+  const origin = req.headers.get("Origin");
+  const corsHeaders: Record<string, string> = { Vary: "Origin" };
+
+  if (origin !== null) {
+    if (!allowedOrigins.has(origin)) {
+      return new Response("Origin not allowed", { status: 403, headers: corsHeaders });
+    }
+    corsHeaders["Access-Control-Allow-Origin"] = origin;
+    corsHeaders["Access-Control-Allow-Headers"] =
+      "authorization, x-client-info, apikey, content-type";
+    corsHeaders["Access-Control-Allow-Methods"] = "POST, OPTIONS";
+  }
+
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -42,7 +57,7 @@ serve(async (req) => {
     const payload = JSON.parse(payloadJson);
 
     const firebaseUid = payload.sub || payload.user_id;
-    const phone = payload.phone_number || body.rawPhone;
+    const phone = payload.phone_number;
 
     if (!firebaseUid) {
       return new Response(
@@ -67,6 +82,13 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    const caller = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY") ?? "", {
+      global: { headers: { Authorization: 'Bearer ' + token } }
+    });
+    const checked = await caller.rpc("current_firebase_uid");
+    if (payload.role !== "authenticated" || checked.error || !checked.data || checked.data !== firebaseUid) {
+      return new Response(null, {status:403,headers:corsHeaders});
+    }
     // Invoke PostgreSQL RPC function for atomic profile upsert & player claiming
     const { data, error } = await supabase.rpc("sync_user_identity_rpc", {
       p_firebase_uid: firebaseUid,

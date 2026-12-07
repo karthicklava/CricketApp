@@ -82,6 +82,7 @@ void main() {
       currentScorerDeviceId: 'test',
       version: 1,
       syncStatus: 'localOnly',
+      privacyLocalOnly: false,
       createdAt: 1,
       endedManually: false,
     );

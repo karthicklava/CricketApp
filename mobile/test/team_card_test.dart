@@ -22,6 +22,7 @@ void main() {
       bowlingStyle: 'right',
       isCaptain: true,
       isWicketKeeper: false,
+      identityPrivacy: 'adult',
       createdAt: 1600000000,
       syncStatus: 'localOnly',
     ),
@@ -34,6 +35,7 @@ void main() {
         bowlingStyle: 'right',
         isCaptain: false,
         isWicketKeeper: false,
+        identityPrivacy: 'adult',
         createdAt: 1600000000,
         syncStatus: 'localOnly',
       ),
@@ -54,7 +56,8 @@ void main() {
   }
 
   group('TeamCard UI & Layout Tests', () {
-    testWidgets('renders compact C badge chip instead of Captain: text', (tester) async {
+    testWidgets('renders compact C badge chip instead of Captain: text',
+        (tester) async {
       await tester.pumpWidget(buildTestableWidget(
         TeamCard(
           team: sampleTeam,
@@ -78,7 +81,8 @@ void main() {
       expect(find.textContaining('Karthick R'), findsOneWidget);
     });
 
-    testWidgets('handles empty roster with setup incomplete label', (tester) async {
+    testWidgets('handles empty roster with setup incomplete label',
+        (tester) async {
       await tester.pumpWidget(buildTestableWidget(
         TeamCard(
           team: sampleTeam,
@@ -93,7 +97,8 @@ void main() {
       expect(find.text('C'), findsNothing);
     });
 
-    testWidgets('remains responsive and overflow-free on narrow 320px screens', (tester) async {
+    testWidgets('remains responsive and overflow-free on narrow 320px screens',
+        (tester) async {
       await tester.pumpWidget(buildTestableWidget(
         TeamCard(
           team: sampleTeam,

@@ -17,7 +17,9 @@ import 'widgets/late_player_bottom_sheet.dart';
 import 'widgets/end_match_bottom_sheet.dart';
 import 'widgets/next_batter_selection_bottom_sheet.dart';
 import 'widgets/completion_review_bottom_sheet.dart';
+import '../../core/services/crashlytics_service.dart';
 import '../../core/theme.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 import '../../core/utils/player_sorting.dart';
 import '../../data/repositories/match_repository.dart';
 import '../../data/repositories/team_repository.dart';
@@ -86,8 +88,13 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     final write = _pendingWrites.then((_) => ref
         .read(matchRepositoryProvider)
         .persistDelivery(event, stateAfterDelivery));
-    _pendingWrites = write.catchError((_) {
+    _pendingWrites = write.catchError((error, stack) {
       _pendingWriteFailed = true;
+      CrashlyticsService.recordScoringError(
+        error,
+        stack is StackTrace ? stack : StackTrace.current,
+        stage: 'persist_delivery',
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -905,6 +912,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
                 orElse: () => BowlingStyle.rightArmFast,
               ),
               isWicketKeeper: player.isWicketKeeper,
+              identityPrivacy: player.identityPrivacy,
             ))
         .toList();
     final innings = state.activeInnings;
@@ -935,11 +943,23 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
               addToPermanentTeam: selection.addPermanently,
               teamId: team.id,
               isWicketKeeper: selection.isWicketKeeper,
+              matchId: state.matchId,
+              identityPrivacy: selection.identityPrivacy,
             );
+      final privateIdentity =
+          !PlayerIdentityPrivacy.isCloudEligible(selection.identityPrivacy);
+      final existingPrivateCount = [
+        ...state.teamA.players,
+        ...state.teamB.players,
+      ].where((p) => p.name.startsWith('${team.shortName} Player ')).length;
+      final matchPlayerName = privateIdentity
+          ? PlayerIdentityPrivacy.matchLabel(
+              team.shortName, existingPrivateCount + 1)
+          : selection.name;
       final now = DateTime.now().millisecondsSinceEpoch;
       final latePlayer = Player(
         id: playerId,
-        name: selection.name,
+        name: matchPlayerName,
         battingStyle: selection.battingStyle,
         bowlingStyle: selection.bowlingStyle,
         isLateAddition: true,

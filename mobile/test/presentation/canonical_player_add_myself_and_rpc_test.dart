@@ -31,6 +31,7 @@ class MockAuthService implements AuthService {
   }) async {
     onCodeSent('mock_vid', 123456);
   }
+
   @override
   Future<AuthUser> verifyOtp({
     required String verificationId,
@@ -46,6 +47,7 @@ class MockAuthService implements AuthService {
     currentUser = user;
     return user;
   }
+
   @override
   Future<void> signOut() async {
     currentUser = null;
@@ -98,16 +100,21 @@ void main() {
 
     test('TEST 1 & 2 & 3: Phone Normalization and Search Payload Formats', () {
       // Test normalization handles all Indian formats
-      expect(PhoneNumberUtil.normalize('+919677077468'), equals('+919677077468'));
-      expect(PhoneNumberUtil.normalize('919677077468'), equals('+919677077468'));
+      expect(
+          PhoneNumberUtil.normalize('+919677077468'), equals('+919677077468'));
+      expect(
+          PhoneNumberUtil.normalize('919677077468'), equals('+919677077468'));
       expect(PhoneNumberUtil.normalize('9677077468'), equals('+919677077468'));
-      expect(PhoneNumberUtil.normalize('  +91 96770 77468  '), equals('+919677077468'));
+      expect(PhoneNumberUtil.normalize('  +91 96770 77468  '),
+          equals('+919677077468'));
 
       // Unknown invalid formats
       expect(PhoneNumberUtil.normalize('12345'), isEmpty);
     });
 
-    test('TEST 6 & 8 & 9: Add Myself adds canonical player across multiple teams with team-specific captaincy', () async {
+    test(
+        'TEST 6 & 8 & 9: Add Myself adds canonical player across multiple teams with team-specific captaincy',
+        () async {
       // 1. Authenticate user Karthick
       await authRepo.verifyPhoneOtp(
         verificationId: 'v1',
@@ -172,7 +179,9 @@ void main() {
       expect(teamB?.defaultCaptainId, isNull);
     });
 
-    test('TEST 4 & 5: Adding registered player links existing player without duplicate rows', () async {
+    test(
+        'TEST 4 & 5: Adding registered player links existing player without duplicate rows',
+        () async {
       // Create canonical registered player Dhoni
       final registeredPlayer = PlayersTableData(
         id: 'player_canonical_dhoni_7',
@@ -184,6 +193,7 @@ void main() {
         jerseyNumber: '7',
         isCaptain: false,
         isWicketKeeper: true,
+        identityPrivacy: 'adult',
         createdAt: DateTime.now().millisecondsSinceEpoch,
         syncStatus: 'synced',
       );
@@ -216,7 +226,8 @@ void main() {
       expect(allPlayers.length, equals(1));
     });
 
-    test('Logout keeps the active account’s team and canonical player intact', () async {
+    test('Logout keeps the active account’s team and canonical player intact',
+        () async {
       // 1. Signed-in user creates data
       await authRepo.verifyPhoneOtp(
         verificationId: 'v1',
@@ -233,7 +244,9 @@ void main() {
       expect(await db.getTeamPlayers('team_a_100'), hasLength(1));
     });
 
-    testWidgets('TEST UI: AddPlayersScreen renders Add Myself, Add from TurfScore and Add Guest Player', (tester) async {
+    testWidgets(
+        'TEST UI: AddPlayersScreen renders Add Myself, Add from TurfScore and Add Guest Player',
+        (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -255,7 +268,8 @@ void main() {
       expect(find.text('Add Guest Player'), findsWidgets);
 
       // Verify Add Myself option has description
-      expect(find.text('Add your TurfScore profile to this team'), findsOneWidget);
+      expect(
+          find.text('Add your TurfScore profile to this team'), findsOneWidget);
     });
   });
 }

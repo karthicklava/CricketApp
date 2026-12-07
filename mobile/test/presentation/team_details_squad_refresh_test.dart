@@ -2,6 +2,7 @@ import 'package:cricket_scorer/data/local/database.dart';
 import 'package:cricket_scorer/main.dart';
 import 'package:cricket_scorer/presentation/teams/team_details_screen.dart';
 import 'package:drift/native.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   for (final useDeviceBack in [false, true]) {
-    testWidgets('team refreshes after ${useDeviceBack ? 'device' : 'toolbar'} Back',
+    testWidgets(
+        'team refreshes after ${useDeviceBack ? 'device' : 'toolbar'} Back',
         (tester) async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
@@ -30,7 +32,8 @@ void main() {
         ),
         GoRoute(
           path: '/teams/add-players/:teamId',
-          builder: (_, __) => Scaffold(appBar: AppBar(title: const Text('Team Squad'))),
+          builder: (_, __) =>
+              Scaffold(appBar: AppBar(title: const Text('Team Squad'))),
         ),
       ]);
       addTearDown(router.dispose);
@@ -50,6 +53,7 @@ void main() {
       await db.createPlayer(PlayersTableCompanion.insert(
         id: 'new-player',
         name: 'New Player',
+        identityPrivacy: const Value('adult'),
         createdAt: 1,
       ));
       await db.addPlayerToTeam('team', 'new-player');

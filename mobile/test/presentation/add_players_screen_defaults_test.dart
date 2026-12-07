@@ -16,7 +16,8 @@ class _UnusedAuthRepository extends Fake implements AuthRepository {}
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Issue 2 & 3: Add Players Screen Defaults & Add from TurfScore Tests', () {
+  group('Issue 2 & 3: Add Players Screen Defaults & Add from TurfScore Tests',
+      () {
     late AppDatabase db;
     late SharedPreferences prefs;
 
@@ -40,7 +41,8 @@ void main() {
       await db.close();
     });
 
-    testWidgets('Add Players screen defaults to Add Guest Player flow', (tester) async {
+    testWidgets('New player form defaults to private youth or unknown entry',
+        (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
@@ -65,24 +67,33 @@ void main() {
       expect(find.text('Add Guest Player'), findsWidgets);
       expect(find.text('Add from TurfScore'), findsOneWidget);
 
-      // Verify the manual guest player form fields are visible
-      expect(find.byType(TextField), findsWidgets);
+      expect(find.text('Youth / unsure'), findsOneWidget);
+      expect(
+          find.textContaining(
+              'No name, phone number, or jersey number is saved'),
+          findsOneWidget);
+      expect(find.text('Player Name *'), findsNothing);
+      await tester.ensureVisible(find.text('Adult 18+'));
+      await tester.tap(find.text('Adult 18+'));
+      await tester.pumpAndSettle();
       expect(find.text('Player Name *'), findsOneWidget);
     });
 
-    testWidgets('Tapping Add from TurfScore opens the premium bottom sheet modal', (tester) async {
+    testWidgets(
+        'Tapping Add from TurfScore opens the premium bottom sheet modal',
+        (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             sharedPrefsProvider.overrideWithValue(prefs),
             databaseProvider.overrideWithValue(db),
             authNotifierProvider.overrideWith((ref) => AuthNotifier(
-              _UnusedAuthRepository(),
-              AuthState.authenticated(const AuthUser(
-                id: 'scorer',
-                mode: AuthMode.authenticated,
-              )),
-            )),
+                  _UnusedAuthRepository(),
+                  AuthState.authenticated(const AuthUser(
+                    id: 'scorer',
+                    mode: AuthMode.authenticated,
+                  )),
+                )),
           ],
           child: const MaterialApp(
             home: AddPlayersScreen(teamId: 'team_default_test'),
@@ -97,20 +108,24 @@ void main() {
       await tester.pumpAndSettle();
 
       // Verify bottom sheet appears with header, phone input, and CTA
-      expect(find.text('Add an existing TurfScore player using their registered phone number.'), findsOneWidget);
+      expect(
+          find.text(
+              'Search only with an adult player’s permission. Never enter a child’s phone number.'),
+          findsOneWidget);
       expect(find.text('Find Player'), findsOneWidget);
       expect(find.text('+91 '), findsOneWidget);
     });
-    testWidgets('Guest is prompted to sign in before player search', (tester) async {
+    testWidgets('Guest is prompted to sign in before player search',
+        (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             sharedPrefsProvider.overrideWithValue(prefs),
             databaseProvider.overrideWithValue(db),
             authNotifierProvider.overrideWith((ref) => AuthNotifier(
-              _UnusedAuthRepository(),
-              AuthState.guest(),
-            )),
+                  _UnusedAuthRepository(),
+                  AuthState.guest(),
+                )),
           ],
           child: const MaterialApp(
             home: AddPlayersScreen(teamId: 'team_default_test'),
@@ -121,10 +136,11 @@ void main() {
       await tester.tap(find.text('Add from TurfScore'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Sign in to search registered players.'), findsOneWidget);
+      expect(
+          find.text('Sign in to search registered players.'), findsOneWidget);
       expect(find.widgetWithText(SnackBarAction, 'Sign in'), findsOneWidget);
       expect(find.text('Find Player'), findsNothing);
-      expect(find.text('Player Name *'), findsOneWidget);
+      expect(find.text('Player Name *'), findsNothing);
     });
   });
 }

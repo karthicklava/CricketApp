@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,6 +28,8 @@ final pushNotificationServiceProvider =
 
 class PushNotificationService {
   static const String keyRegisteredFcmToken = 'turfscore_registered_fcm_token';
+  static const String keyRegisteredFcmOwnerUid =
+      'turfscore_registered_fcm_owner_uid';
 
   final NotificationRepository _repo;
   final SharedPreferences _preferences;
@@ -52,21 +55,29 @@ class PushNotificationService {
         _preferences = preferences,
         _ref = ref;
 
-  /// Initializes FCM listeners, permissions, and handlers safely.
-  Future<void> initialize() async {
+  /// Initializes FCM listeners and handlers without prompting for OS notification
+  /// permissions on cold launch before explaining their purpose to the user.
+  Future<void> initialize({bool requestPermissionOnInit = false}) async {
+    if (Firebase.apps.isEmpty) {
+      debugPrint(
+          '[TurfScore:FCM] Firebase not initialized; skipping FCM listener setup.');
+      return;
+    }
     try {
       // Register background handler
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
-      // Request notification permissions
       final messaging = FirebaseMessaging.instance;
-      final settings = await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: false,
-      );
-      debugPrint('[TurfScore:FCM] Notification authorization status: ${settings.authorizationStatus}');
+      if (requestPermissionOnInit) {
+        final settings = await messaging.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+          provisional: false,
+        );
+        debugPrint(
+            '[TurfScore:FCM] Notification authorization status: ${settings.authorizationStatus}');
+      }
 
       // Handle foreground messages
       _foregroundSubscription =
@@ -107,21 +118,57 @@ class PushNotificationService {
     }
   }
 
+  /// Returns current OS notification permission authorization status.
+  Future<AuthorizationStatus> getPermissionStatus() async {
+    if (Firebase.apps.isEmpty) return AuthorizationStatus.authorized;
+    try {
+      final settings =
+          await FirebaseMessaging.instance.getNotificationSettings();
+      return settings.authorizationStatus;
+    } catch (_) {
+      return AuthorizationStatus.notDetermined;
+    }
+  }
+
+  /// Requests notification permission after explaining its purpose to the user.
+  Future<AuthorizationStatus> requestNotificationPermission() async {
+    try {
+      final settings = await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+        provisional: false,
+      );
+      debugPrint(
+          '[TurfScore:FCM] Notification authorization status: ${settings.authorizationStatus}');
+      return settings.authorizationStatus;
+    } catch (e) {
+      debugPrint(
+          '[TurfScore:FCM] Permission request unavailable: ${e.runtimeType}');
+      return AuthorizationStatus.notDetermined;
+    }
+  }
+
   /// Registers the device token with Supabase for authenticated users.
   /// Strict Guest Isolation: Never registers or transmits tokens for guest or unauthenticated users.
   Future<bool> registerDevice({String? explicitToken}) async {
     final authState = _ref?.read(authNotifierProvider);
     final isAuthenticated = authState?.mode == AuthMode.authenticated;
+    final uid = authState?.user?.id;
 
-    if (!isAuthenticated) {
-      debugPrint('[TurfScore:FCM] User is in guest or unauthenticated mode. Device registration skipped.');
+    if (!isAuthenticated || uid == null || uid.isEmpty) {
+      debugPrint(
+          '[TurfScore:FCM] User is in guest or unauthenticated mode. Device registration skipped.');
       return false;
     }
 
     try {
+      if (await getPermissionStatus() != AuthorizationStatus.authorized ||
+          _ref?.read(authNotifierProvider).user?.id != uid) return false;
       final token = explicitToken ?? await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
-        debugPrint('[TurfScore:FCM] Warning: FCM returned an empty device token.');
+        debugPrint(
+            '[TurfScore:FCM] Warning: FCM returned an empty device token.');
         return false;
       }
 
@@ -141,7 +188,9 @@ class PushNotificationService {
 
       if (success) {
         await _preferences.setString(keyRegisteredFcmToken, token);
-        debugPrint('[TurfScore:FCM] Successfully registered device token for profile.');
+        await _preferences.setString(keyRegisteredFcmOwnerUid, uid);
+        debugPrint(
+            '[TurfScore:FCM] Successfully registered device token for profile.');
       }
       return success;
     } catch (e) {
@@ -150,17 +199,19 @@ class PushNotificationService {
     }
   }
 
-  /// Deactivates the registered FCM token on user sign-out.
+  /// Deactivates the registered FCM token on user sign-out or deletion.
   Future<bool> deactivateCurrentDevice() async {
     try {
       final registeredToken = _preferences.getString(keyRegisteredFcmToken);
       if (registeredToken == null || registeredToken.isEmpty) {
+        await _preferences.remove(keyRegisteredFcmOwnerUid);
         return true;
       }
 
       debugPrint('[TurfScore:FCM] Deactivating device token on sign-out...');
       final success = await _repo.deactivateDeviceToken(registeredToken);
       await _preferences.remove(keyRegisteredFcmToken);
+      await _preferences.remove(keyRegisteredFcmOwnerUid);
       return success;
     } catch (e) {
       debugPrint('[TurfScore:FCM] Error deactivating device token: $e');

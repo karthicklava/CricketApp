@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
+import '../../core/services/crashlytics_service.dart';
 import '../../core/services/supabase_service.dart';
 import '../cloud/repositories/cloud_identity_repository.dart';
 import '../local/database.dart';
@@ -24,7 +25,8 @@ class SyncManager {
   bool _disposed = false;
 
   bool _maySyncAs(String? uid) =>
-      !_paused && !_disposed &&
+      !_paused &&
+      !_disposed &&
       (_storeOwnerUid == null ||
           (_storeOwnerUid != '' && _storeOwnerUid == uid));
 
@@ -37,7 +39,8 @@ class SyncManager {
     this.serverBaseUrl = 'http://localhost:3000/api/v1',
     this._storeOwnerUid,
   ]) : _engine = CloudSyncEngine() {
-    _engine.onRetryWakeup = ({required String reason}) => triggerSync(reason: reason);
+    _engine.onRetryWakeup =
+        ({required String reason}) => triggerSync(reason: reason);
     _initConnectivityListener();
     _engine.recoverStaleSyncingItems(60000); // 60s timeout recovery
   }
@@ -62,9 +65,10 @@ class SyncManager {
       _networkStatus = ConnectivityResult.wifi;
       Connectivity().checkConnectivity().then((dynamic result) {
         if (result is List<ConnectivityResult>) {
-          _networkStatus = result.contains(ConnectivityResult.none) && result.length == 1
-              ? ConnectivityResult.none
-              : ConnectivityResult.wifi;
+          _networkStatus =
+              result.contains(ConnectivityResult.none) && result.length == 1
+                  ? ConnectivityResult.none
+                  : ConnectivityResult.wifi;
         } else if (result is ConnectivityResult) {
           _networkStatus = result;
         }
@@ -76,11 +80,13 @@ class SyncManager {
         triggerSync(reason: 'connectivity_fallback');
       });
 
-      _connectivitySub = Connectivity().onConnectivityChanged.listen((dynamic result) {
+      _connectivitySub =
+          Connectivity().onConnectivityChanged.listen((dynamic result) {
         if (result is List<ConnectivityResult>) {
-          _networkStatus = result.contains(ConnectivityResult.none) && result.length == 1
-              ? ConnectivityResult.none
-              : ConnectivityResult.wifi;
+          _networkStatus =
+              result.contains(ConnectivityResult.none) && result.length == 1
+                  ? ConnectivityResult.none
+                  : ConnectivityResult.wifi;
         } else if (result is ConnectivityResult) {
           _networkStatus = result;
         }
@@ -103,7 +109,8 @@ class SyncManager {
     if (_engine.isSyncing) return;
     List<SyncQueueTableData> rows;
     try {
-      if (_storeOwnerUid != null) await _db.repairLegacyGuestMatchBackupPayloads();
+      if (_storeOwnerUid != null)
+        await _db.repairLegacyGuestMatchBackupPayloads();
       rows = await _db.getSyncQueueItemsForRecovery();
     } catch (error) {
       // A disposed database during application/test teardown is not a sync
@@ -151,7 +158,8 @@ class SyncManager {
           error: item.lastError,
         );
       } catch (error) {
-        debugPrint('[TurfScore][SYNC][DURABLE_QUEUE_PERSIST_UNAVAILABLE] $error');
+        debugPrint(
+            '[TurfScore][SYNC][DURABLE_QUEUE_PERSIST_UNAVAILABLE] $error');
         return;
       }
     }
@@ -191,7 +199,10 @@ class SyncManager {
     final isProcessing = _engine.isSyncing;
     final pendingCount = _engine.queue.where((i) => i.isPending).length;
 
-    if (reason.contains('connectivity') || reason.contains('network') || reason == 'manual_retry' || reason == 'retry_wakeup') {
+    if (reason.contains('connectivity') ||
+        reason.contains('network') ||
+        reason == 'manual_retry' ||
+        reason == 'retry_wakeup') {
       _engine.accelerateRetries(reason: reason);
     }
 
@@ -218,9 +229,13 @@ queuePending=$pendingCount''');
 
     if (!_maySyncAs(fbUser?.uid)) return;
 
-    if (!_hasVerifiedAuth && fbUser != null && SupabaseService.isInitialized && SupabaseService.client != null) {
+    if (!_hasVerifiedAuth &&
+        fbUser != null &&
+        SupabaseService.isInitialized &&
+        SupabaseService.client != null) {
       try {
-        final rpcResult = await SupabaseService.client!.rpc('verify_firebase_jwt_auth_rpc');
+        final rpcResult =
+            await SupabaseService.client!.rpc('verify_firebase_jwt_auth_rpc');
         debugPrint('[TurfScore][AUTH][RPC] result=$rpcResult');
         _hasVerifiedAuth = true;
       } catch (rpcErr) {
@@ -229,7 +244,9 @@ queuePending=$pendingCount''');
     }
 
     final client = SupabaseService.client;
-    if (isOnline && fbUser != null && client != null &&
+    if (isOnline &&
+        fbUser != null &&
+        client != null &&
         _deliveryRecoveryUser != fbUser.uid) {
       try {
         // This relation is created atomically with the replacement index.
@@ -239,36 +256,44 @@ queuePending=$pendingCount''');
         debugPrint('[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] count=$count');
         if (count > 0) await _hydrateDurableQueue();
       } on PostgrestException catch (error) {
-        debugPrint('[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] code=${error.code}');
+        debugPrint(
+            '[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] code=${error.code}');
       } catch (error) {
-        debugPrint('[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] errorType=${error.runtimeType}');
+        debugPrint(
+            '[TurfScore][SYNC][LEGACY_DELIVERY_RECOVERY] errorType=${error.runtimeType}');
       }
     }
 
-    if (isOnline && fbUser != null && await _db.recoverLegacyManualMatchEnds() > 0) {
+    if (isOnline &&
+        fbUser != null &&
+        await _db.recoverLegacyManualMatchEnds() > 0) {
       await _hydrateDurableQueue();
     }
-    if (isOnline && fbUser != null && client != null &&
+    if (isOnline &&
+        fbUser != null &&
+        client != null &&
         reason == 'account_refresh') {
       try {
         final profileId = await SupabaseService.resolveCurrentProfileId();
         if (profileId != null) {
-          final ownedMatches = await client.from('matches')
+          final ownedMatches = await client
+              .from('matches')
               .select('id')
               .eq('created_by_profile_id', profileId)
               .inFilter('status', AppDatabase.activeMatchStatuses.toList())
               .filter('deleted_at', 'is', null);
-          final activeIds = ownedMatches
-              .map((match) => match['id'] as String)
-              .toSet();
+          final activeIds =
+              ownedMatches.map((match) => match['id'] as String).toSet();
           if (await _db.recoverNormalMatchCompletions(activeIds) > 0) {
             await _hydrateDurableQueue();
           }
         }
       } on PostgrestException catch (error) {
-        debugPrint('[TurfScore][SYNC][NORMAL_COMPLETION_RECOVERY] code=${error.code}');
+        debugPrint(
+            '[TurfScore][SYNC][NORMAL_COMPLETION_RECOVERY] code=${error.code}');
       } catch (error) {
-        debugPrint('[TurfScore][SYNC][NORMAL_COMPLETION_RECOVERY] errorType=${error.runtimeType}');
+        debugPrint(
+            '[TurfScore][SYNC][NORMAL_COMPLETION_RECOVERY] errorType=${error.runtimeType}');
       }
     }
     await _engine.processQueue(
@@ -287,12 +312,14 @@ queuePending=$pendingCount''');
         } catch (_) {}
 
         if (user == null || !_maySyncAs(user.uid)) {
-          debugPrint('[TurfScore][SYNC][RETURN] reason=no_authenticated_firebase_user');
+          debugPrint(
+              '[TurfScore][SYNC][RETURN] reason=no_authenticated_firebase_user');
           return false;
         }
 
         final token = await user.getIdToken();
-        debugPrint('[TurfScore][AUTH] firebaseUser=true firebaseUid=${user.uid} tokenPresent=${token != null && token.isNotEmpty} tokenLength=${token?.length ?? 0}');
+        debugPrint(
+            '[TurfScore][AUTH] firebaseUser=true firebaseUid=${user.uid} tokenPresent=${token != null && token.isNotEmpty} tokenLength=${token?.length ?? 0}');
 
         final client = SupabaseService.client;
         if (client == null) {
@@ -301,6 +328,19 @@ queuePending=$pendingCount''');
         }
 
         final Map<String, dynamic> payload = jsonDecode(item.payloadJson);
+        if (await _db.isCloudOperationPrivacyBlocked(
+          entityType: item.entityType,
+          entityId: item.entityId,
+          matchId: item.matchId,
+          dependencyEntityId: item.dependencyEntityId,
+          payload: payload,
+        )) {
+          await _db.blockDurableSyncItemForPrivacy(item.id);
+          _engine.blockQueueItem(item.id);
+          debugPrint(
+              '[TurfScore][SYNC][ITEM_BLOCKED] reason=privacy_local_only entityType=${item.entityType}');
+          return true;
+        }
         final guestBackup = payload.remove('_guest_backup') == true;
         if (guestBackup && item.entityType == 'match') {
           final legacyMatchDate = payload.remove('match_date');
@@ -314,8 +354,10 @@ queuePending=$pendingCount''');
         if (item.entityType == 'profile') {
           final profileStopwatch = Stopwatch()..start();
           try {
-            debugPrint('[TurfScore][E2E_SYNC][START] phase=guest_migration entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc attempt=${item.attempts + 1}');
-            debugPrint('[TurfScore][CLOUD][REQUEST] table=profiles entityType=profile entityId=${item.entityId} operation=sync_user_identity_rpc payloadKeys=${payload.keys.toList()}');
+            debugPrint(
+                '[TurfScore][E2E_SYNC][START] phase=guest_migration entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc attempt=${item.attempts + 1}');
+            debugPrint(
+                '[TurfScore][CLOUD][REQUEST] table=profiles entityType=profile entityId=${item.entityId} operation=sync_user_identity_rpc payloadKeys=${payload.keys.toList()}');
 
             final identityRepo = CloudIdentityRepository();
             final result = await identityRepo.syncUserIdentity(
@@ -325,9 +367,12 @@ queuePending=$pendingCount''');
             final success = result?.profileId.isNotEmpty ?? false;
             profileStopwatch.stop();
 
-            debugPrint('[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc');
-            debugPrint('[TurfScore][CLOUD][SUCCESS] table=profiles entityType=profile entityId=${item.entityId}');
-            debugPrint('[TurfScore][QUEUE][COMPLETE] entityType=profile entityId=${item.entityId}');
+            debugPrint(
+                '[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc');
+            debugPrint(
+                '[TurfScore][CLOUD][SUCCESS] table=profiles entityType=profile entityId=${item.entityId}');
+            debugPrint(
+                '[TurfScore][QUEUE][COMPLETE] entityType=profile entityId=${item.entityId}');
             return success;
           } catch (e) {
             profileStopwatch.stop();
@@ -354,11 +399,14 @@ queuePending=$pendingCount''');
                 errLower.contains('os error');
 
             if (isNetworkError) {
-              debugPrint('[TurfScore][SYNC][NETWORK_ERROR] entityType=profile entityId=${item.entityId} attempt=${item.attempts + 1} networkError=true errorType=${e.runtimeType} message="$message"');
+              debugPrint(
+                  '[TurfScore][SYNC][NETWORK_ERROR] entityType=profile entityId=${item.entityId} attempt=${item.attempts + 1} networkError=true errorType=${e.runtimeType} message="$message"');
             }
 
-            debugPrint('[TurfScore][E2E_SYNC][RESULT] status=ERROR entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc errorType=${e.runtimeType} errorCode=$code errorMessage="$message" errorDetails="$details" errorHint="$hint"');
-            debugPrint('[TurfScore][CLOUD][ERROR] table=profiles entityType=profile entityId=${item.entityId} operation=sync_user_identity_rpc code=$code message="$message" details="$details" hint="$hint"');
+            debugPrint(
+                '[TurfScore][E2E_SYNC][RESULT] status=ERROR entityType=profile entityId=${item.entityId} table=profiles operation=sync_user_identity_rpc errorType=${e.runtimeType} errorCode=$code errorMessage="$message" errorDetails="$details" errorHint="$hint"');
+            debugPrint(
+                '[TurfScore][CLOUD][ERROR] table=profiles entityType=profile entityId=${item.entityId} operation=sync_user_identity_rpc code=$code message="$message" details="$details" hint="$hint"');
             return false;
           }
         }
@@ -370,9 +418,11 @@ queuePending=$pendingCount''');
           tableName = 'teams';
         } else if (item.entityType == 'team_player') {
           tableName = 'team_players';
-        } else if (item.entityType == 'match' || item.entityType == 'match_end') {
+        } else if (item.entityType == 'match' ||
+            item.entityType == 'match_end') {
           tableName = 'matches';
-        } else if (item.entityType == 'innings' || item.entityType == 'innings_opening') {
+        } else if (item.entityType == 'innings' ||
+            item.entityType == 'innings_opening') {
           tableName = 'innings';
         } else if (item.entityType == 'match_player') {
           tableName = 'match_players';
@@ -384,8 +434,11 @@ queuePending=$pendingCount''');
 
         // Diagnostic timing and host logging
         final stopwatch = Stopwatch()..start();
-        final host = Uri.tryParse(SupabaseService.client?.rest.url ?? '')?.host ?? 'qhrelkrwaqubekbluqlv.supabase.co';
-        debugPrint('[TurfScore][CLOUD][REQUEST_BEGIN] host=$host table=$tableName entityId=${item.entityId} attempt=${item.attempts + 1}');
+        final host =
+            Uri.tryParse(SupabaseService.client?.rest.url ?? '')?.host ??
+                'qhrelkrwaqubekbluqlv.supabase.co';
+        debugPrint(
+            '[TurfScore][CLOUD][REQUEST_BEGIN] host=$host table=$tableName entityId=${item.entityId} attempt=${item.attempts + 1}');
 
         if (item.entityType == 'delivery' && item.id > 0) {
           final claimed = await _db.updateDurableSyncItem(
@@ -411,8 +464,10 @@ queuePending=$pendingCount''');
         }
 
         // PHASE 10 — VERIFY ACTUAL CLOUD OPERATION
-        debugPrint('[TurfScore][E2E_SYNC][START] phase=sync entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} attempt=${item.attempts + 1}');
-        debugPrint('[TurfScore][CLOUD][REQUEST] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} payloadKeys=${payload.keys.toList()}');
+        debugPrint(
+            '[TurfScore][E2E_SYNC][START] phase=sync entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} attempt=${item.attempts + 1}');
+        debugPrint(
+            '[TurfScore][CLOUD][REQUEST] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} payloadKeys=${payload.keys.toList()}');
 
         Future<void> performOperation() async {
           if (!_maySyncAs(FirebaseAuth.instance.currentUser?.uid)) {
@@ -429,7 +484,8 @@ queuePending=$pendingCount''');
               });
             } else if (item.entityType == 'match') {
               await client.rpc('delete_owned_match_draft_rpc', params: {
-                'p_match_id': GuestBackupService.cloudMatchUuidFor(item.entityId),
+                'p_match_id':
+                    GuestBackupService.cloudMatchUuidFor(item.entityId),
                 'p_deleted_at': payload['deleted_at'],
               });
             } else {
@@ -439,25 +495,29 @@ queuePending=$pendingCount''');
             }
           } else {
             if (item.entityType == 'match' &&
-                (await _db.deletedDraftIds([item.entityId, item.matchId])).isNotEmpty) {
+                (await _db.deletedDraftIds([item.entityId, item.matchId]))
+                    .isNotEmpty) {
               return;
             }
             if (item.entityType == 'delivery') {
-              final result = await client.rpc('upsert_delivery_event_rpc', params: {
+              final result =
+                  await client.rpc('upsert_delivery_event_rpc', params: {
                 'p_delivery': payload,
               });
               if (result is Map && result['status'] == 'tombstoned') {
-                debugPrint('[TurfScore][SYNC][DELIVERY_SUPERSEDED] operation=create');
+                debugPrint(
+                    '[TurfScore][SYNC][DELIVERY_SUPERSEDED] operation=create');
                 throw const PostgrestException(
                   code: '22000',
                   message: 'Delivery is tombstoned',
                 );
               }
             } else if (item.entityType == 'match_end') {
-              if (guestBackup && _engine.queue.any((pending) =>
-                  pending.id != item.id &&
-                  pending.matchId == item.matchId &&
-                  pending.status != 'synced')) {
+              if (guestBackup &&
+                  _engine.queue.any((pending) =>
+                      pending.id != item.id &&
+                      pending.matchId == item.matchId &&
+                      pending.status != 'synced')) {
                 throw const PostgrestException(
                   code: '40001',
                   message: 'Guest match records have not synced',
@@ -473,14 +533,22 @@ queuePending=$pendingCount''');
               });
             } else if (guestBackup && item.entityType == 'match') {
               // A repeated backup must not reopen an already finalized match.
-              await client.from(tableName).upsert(payload, ignoreDuplicates: true);
+              await client
+                  .from(tableName)
+                  .upsert(payload, ignoreDuplicates: true);
             } else if (tableName == 'innings' && item.operation == 'create') {
               // Seed new guest innings without overwriting existing cloud totals.
-              await client.from(tableName).upsert(payload, ignoreDuplicates: true);
+              await client
+                  .from(tableName)
+                  .upsert(payload, ignoreDuplicates: true);
             } else if (tableName == 'match_players') {
-              await client.from(tableName).upsert(payload, onConflict: 'match_id,player_id');
+              await client
+                  .from(tableName)
+                  .upsert(payload, onConflict: 'match_id,player_id');
             } else if (tableName == 'team_players') {
-              await client.from(tableName).upsert(payload, onConflict: 'team_id,player_id');
+              await client
+                  .from(tableName)
+                  .upsert(payload, onConflict: 'team_id,player_id');
             } else {
               await client.from(tableName).upsert(payload);
             }
@@ -491,13 +559,17 @@ queuePending=$pendingCount''');
           await performOperation();
           stopwatch.stop();
 
-          debugPrint('[TurfScore][CLOUD][REQUEST_END] table=$tableName entityId=${item.entityId} success=true elapsedMs=${stopwatch.elapsedMilliseconds}');
-          debugPrint('[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation}');
-          debugPrint('[TurfScore][CLOUD][SUCCESS] table=$tableName entityType=${item.entityType} entityId=${item.entityId}');
-          debugPrint('[TurfScore][QUEUE][COMPLETE] entityType=${item.entityType} entityId=${item.entityId}');
+          debugPrint(
+              '[TurfScore][CLOUD][REQUEST_END] table=$tableName entityId=${item.entityId} success=true elapsedMs=${stopwatch.elapsedMilliseconds}');
+          debugPrint(
+              '[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation}');
+          debugPrint(
+              '[TurfScore][CLOUD][SUCCESS] table=$tableName entityType=${item.entityType} entityId=${item.entityId}');
+          debugPrint(
+              '[TurfScore][QUEUE][COMPLETE] entityType=${item.entityType} entityId=${item.entityId}');
 
           return true;
-        } catch (e) {
+        } catch (e, stack) {
           stopwatch.stop();
           String code = 'UNKNOWN';
           String message = e.toString();
@@ -523,8 +595,17 @@ queuePending=$pendingCount''');
               '22000' => 'event_id_payload_conflict',
               _ => 'invalid_delivery_sequence',
             };
-            debugPrint('[TurfScore][SYNC][DELIVERY_CONFLICT] code=$code kind=$kind operation=${item.operation}');
-            throw Exception('Deterministic delivery conflict (code=$code, kind=$kind)');
+            debugPrint(
+                '[TurfScore][SYNC][DELIVERY_CONFLICT] code=$code kind=$kind operation=${item.operation}');
+            CrashlyticsService.recordSyncError(
+              e,
+              stack,
+              entityType: item.entityType,
+              operation: item.operation,
+              errorCode: code,
+            );
+            throw Exception(
+                'Deterministic delivery conflict (code=$code, kind=$kind)');
           }
 
           final errStr = message.toLowerCase();
@@ -538,15 +619,30 @@ queuePending=$pendingCount''');
               errStr.contains('handshake') ||
               errStr.contains('os error');
 
-          debugPrint('[TurfScore][CLOUD][REQUEST_END] table=$tableName entityId=${item.entityId} success=false elapsedMs=${stopwatch.elapsedMilliseconds}');
-
-          if (isNetworkError) {
-            debugPrint('[TurfScore][SYNC][NETWORK_ERROR] entityType=${item.entityType} entityId=${item.entityId} attempt=${item.attempts + 1} networkError=true errorType=${e.runtimeType} message="$message"');
-            debugPrint('[TurfScore][CLOUD][NETWORK_FAILURE] host=$host table=$tableName entityId=${item.entityId} elapsedMs=${stopwatch.elapsedMilliseconds} error="$message"');
+          if (!isNetworkError) {
+            CrashlyticsService.recordSyncError(
+              e,
+              stack,
+              entityType: item.entityType,
+              operation: item.operation,
+              errorCode: code,
+            );
           }
 
-          debugPrint('[TurfScore][E2E_SYNC][RESULT] status=ERROR entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} errorType=${e.runtimeType} errorCode=$code errorMessage="$message" errorDetails="$details" errorHint="$hint"');
-          debugPrint('[TurfScore][CLOUD][ERROR] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} code=$code message="$message" details="$details" hint="$hint"');
+          debugPrint(
+              '[TurfScore][CLOUD][REQUEST_END] table=$tableName entityId=${item.entityId} success=false elapsedMs=${stopwatch.elapsedMilliseconds}');
+
+          if (isNetworkError) {
+            debugPrint(
+                '[TurfScore][SYNC][NETWORK_ERROR] entityType=${item.entityType} entityId=${item.entityId} attempt=${item.attempts + 1} networkError=true errorType=${e.runtimeType} message="$message"');
+            debugPrint(
+                '[TurfScore][CLOUD][NETWORK_FAILURE] host=$host table=$tableName entityId=${item.entityId} elapsedMs=${stopwatch.elapsedMilliseconds} error="$message"');
+          }
+
+          debugPrint(
+              '[TurfScore][E2E_SYNC][RESULT] status=ERROR entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation} errorType=${e.runtimeType} errorCode=$code errorMessage="$message" errorDetails="$details" errorHint="$hint"');
+          debugPrint(
+              '[TurfScore][CLOUD][ERROR] table=$tableName entityType=${item.entityType} entityId=${item.entityId} operation=${item.operation} code=$code message="$message" details="$details" hint="$hint"');
 
           // The cloud match already has a terminal state. Preserve this
           // operation for reconciliation and stop sending the same request.
@@ -557,21 +653,29 @@ queuePending=$pendingCount''');
           }
 
           // Handle genuine JWT expiration (strictly excluding PostgreSQL 42501 permission denied)
-          final isPermissionDenied = errStr.contains('42501') || errStr.contains('permission denied');
-          final isJwtExpired = !isPermissionDenied && (errStr.contains('jwt expired') || (errStr.contains('401') && !errStr.contains('42501')));
+          final isPermissionDenied =
+              errStr.contains('42501') || errStr.contains('permission denied');
+          final isJwtExpired = !isPermissionDenied &&
+              (errStr.contains('jwt expired') ||
+                  (errStr.contains('401') && !errStr.contains('42501')));
           if (isJwtExpired) {
-            debugPrint('[TurfScore][AUTH] JWT expiration caught for entity=${item.entityType}. Force-refreshing Firebase token once...');
+            debugPrint(
+                '[TurfScore][AUTH] JWT expiration caught for entity=${item.entityType}. Force-refreshing Firebase token once...');
             try {
               final fbUser = FirebaseAuth.instance.currentUser;
               await fbUser?.getIdToken(true);
               await performOperation();
 
-              debugPrint('[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation}');
-              debugPrint('[TurfScore][CLOUD][SUCCESS] table=$tableName entityType=${item.entityType} entityId=${item.entityId}');
-              debugPrint('[TurfScore][QUEUE][COMPLETE] entityType=${item.entityType} entityId=${item.entityId}');
+              debugPrint(
+                  '[TurfScore][E2E_SYNC][RESULT] status=SUCCESS entityType=${item.entityType} entityId=${item.entityId} table=$tableName operation=${item.operation}');
+              debugPrint(
+                  '[TurfScore][CLOUD][SUCCESS] table=$tableName entityType=${item.entityType} entityId=${item.entityId}');
+              debugPrint(
+                  '[TurfScore][QUEUE][COMPLETE] entityType=${item.entityType} entityId=${item.entityId}');
               return true;
             } catch (retryErr) {
-              debugPrint('[TurfScore][AUTH] Token refresh retry failed: $retryErr');
+              debugPrint(
+                  '[TurfScore][AUTH] Token refresh retry failed: $retryErr');
             }
           }
 
@@ -581,7 +685,8 @@ queuePending=$pendingCount''');
               errStr.contains('invalid input syntax') ||
               errStr.contains('not_null_violation');
           if (isDeterministic) {
-            throw Exception('Deterministic PostgreSQL failure (code=$code): $message');
+            throw Exception(
+                'Deterministic PostgreSQL failure (code=$code): $message');
           }
 
           return false;

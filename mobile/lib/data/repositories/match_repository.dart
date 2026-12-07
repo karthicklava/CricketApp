@@ -12,6 +12,7 @@ import '../../main.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/analytics_service.dart';
 import '../../core/validation/match_setup_validation.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 
 enum LatePlayerAddMode { currentMatchOnly, teamAndCurrentMatch }
 
@@ -26,7 +27,8 @@ final activeMatchStreamProvider = StreamProvider<MatchesTableData?>((ref) {
   return repo.watchActiveMatch();
 });
 
-final matchHistoryStreamProvider = StreamProvider.autoDispose<List<MatchesTableData>>(
+final matchHistoryStreamProvider =
+    StreamProvider.autoDispose<List<MatchesTableData>>(
   (ref) => ref.watch(matchRepositoryProvider).watchAllMatches(),
 );
 
@@ -127,6 +129,20 @@ class MatchRepository {
       }
     }
     final existing = await _db.getMatchById(id);
+    final selectedIds = <String>{
+      if (teamASquadJson != null)
+        ...(jsonDecode(teamASquadJson) as List<dynamic>)
+            .map((e) => e.toString()),
+      if (teamBSquadJson != null)
+        ...(jsonDecode(teamBSquadJson) as List<dynamic>)
+            .map((e) => e.toString()),
+    };
+    final selectedPlayers = (await _db.getAllPlayers())
+        .where((player) => selectedIds.contains(player.id))
+        .toList();
+    final privacyLocalOnly = existing?.privacyLocalOnly == true ||
+        selectedPlayers.any((player) =>
+            !PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy));
     final now = DateTime.now().millisecondsSinceEpoch;
     final createdAtValue = existing?.createdAt ?? now;
     final startedAtValue = startedAt ??
@@ -160,58 +176,83 @@ class MatchRepository {
       teamBWicketkeeperId: Value(teamBWicketkeeperId),
       setupDraftJson: Value(setupDraftJson),
       status: Value(status),
+      privacyLocalOnly: Value(privacyLocalOnly),
       currentScorerDeviceId: Value(currentScorerDeviceId),
       createdAt: Value(createdAtValue),
       updatedAt: Value(now),
     ));
 
-    // Save starting squad members to matchSquadMembersTable
+    // Save starting squad members and their names as match-local snapshots.
+    // The team roster can later change or be unavailable during an offline
+    // restore, so the scorecard should retain the names used for this match.
+    final playerNamesById = <String, String>{};
+    void addMatchLocalNames(List<String> playerIds, String teamLabel) {
+      var privateIndex = 0;
+      for (final playerId in playerIds) {
+        final player =
+            selectedPlayers.where((p) => p.id == playerId).firstOrNull;
+        if (player == null) continue;
+        playerNamesById[playerId] =
+            PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
+                ? player.name
+                : PlayerIdentityPrivacy.matchLabel(teamLabel, ++privateIndex);
+      }
+    }
+
     if (teamASquadJson != null) {
       try {
-        final listA = (jsonDecode(teamASquadJson) as List<dynamic>).map((e) => e.toString()).toList();
+        final listA = (jsonDecode(teamASquadJson) as List<dynamic>)
+            .map((e) => e.toString())
+            .toList();
+        addMatchLocalNames(listA, 'Team A');
         for (final pId in listA) {
           await _db.into(_db.matchSquadMembersTable).insertOnConflictUpdate(
-            MatchSquadMembersTableCompanion(
-              id: Value('${id}_$pId'),
-              matchId: Value(id),
-              teamId: Value(teamAId),
-              playerId: Value(pId),
-              playerNameSnapshot: const Value(''),
-              addedAfterMatchStart: const Value(false),
-              joinedAt: Value(now),
-              isEligibleBowler: const Value(true),
-              isAvailable: const Value(true),
-              addedToPermanentTeam: const Value(false),
-              isActive: const Value(true),
-            ),
-          );
+                MatchSquadMembersTableCompanion(
+                  id: Value('${id}_$pId'),
+                  matchId: Value(id),
+                  teamId: Value(teamAId),
+                  playerId: Value(pId),
+                  playerNameSnapshot: Value(playerNamesById[pId] ?? ''),
+                  addedAfterMatchStart: const Value(false),
+                  joinedAt: Value(now),
+                  isEligibleBowler: const Value(true),
+                  isAvailable: const Value(true),
+                  addedToPermanentTeam: const Value(false),
+                  isActive: const Value(true),
+                ),
+              );
         }
       } catch (e) {
-        debugPrint('[TurfScore:MatchRepository] Error persisting starting Team A squad: $e');
+        debugPrint(
+            '[TurfScore:MatchRepository] Error persisting starting Team A squad: $e');
       }
     }
     if (teamBSquadJson != null) {
       try {
-        final listB = (jsonDecode(teamBSquadJson) as List<dynamic>).map((e) => e.toString()).toList();
+        final listB = (jsonDecode(teamBSquadJson) as List<dynamic>)
+            .map((e) => e.toString())
+            .toList();
+        addMatchLocalNames(listB, 'Team B');
         for (final pId in listB) {
           await _db.into(_db.matchSquadMembersTable).insertOnConflictUpdate(
-            MatchSquadMembersTableCompanion(
-              id: Value('${id}_$pId'),
-              matchId: Value(id),
-              teamId: Value(teamBId),
-              playerId: Value(pId),
-              playerNameSnapshot: const Value(''),
-              addedAfterMatchStart: const Value(false),
-              joinedAt: Value(now),
-              isEligibleBowler: const Value(true),
-              isAvailable: const Value(true),
-              addedToPermanentTeam: const Value(false),
-              isActive: const Value(true),
-            ),
-          );
+                MatchSquadMembersTableCompanion(
+                  id: Value('${id}_$pId'),
+                  matchId: Value(id),
+                  teamId: Value(teamBId),
+                  playerId: Value(pId),
+                  playerNameSnapshot: Value(playerNamesById[pId] ?? ''),
+                  addedAfterMatchStart: const Value(false),
+                  joinedAt: Value(now),
+                  isEligibleBowler: const Value(true),
+                  isAvailable: const Value(true),
+                  addedToPermanentTeam: const Value(false),
+                  isActive: const Value(true),
+                ),
+              );
         }
       } catch (e) {
-        debugPrint('[TurfScore:MatchRepository] Error persisting starting Team B squad: $e');
+        debugPrint(
+            '[TurfScore:MatchRepository] Error persisting starting Team B squad: $e');
       }
     }
 
@@ -229,14 +270,15 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       if (status == 'draft') {
         AnalyticsService.logMatchSavedAsDraft(format: format);
       } else {
-        AnalyticsService.logMatchSetupCompleted(format: format, totalOvers: totalOvers);
+        AnalyticsService.logMatchSetupCompleted(
+            format: format, totalOvers: totalOvers);
       }
     }
     if (status == 'live' && existing?.status != 'live') {
       AnalyticsService.logMatchStarted(matchId: id, totalOvers: totalOvers);
     }
 
-    if (fbUser != null && _syncManager != null) {
+    if (fbUser != null && _syncManager != null && !privacyLocalOnly) {
       final profileId = await SupabaseService.resolveCurrentProfileId();
       final matchPayloadJson = jsonEncode({
         'id': id,
@@ -321,7 +363,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         queueScoringCompletion: true,
       );
       final manager = _syncManager;
-      if (manager != null) unawaited(manager.triggerSync(reason: 'match_completed'));
+      if (manager != null)
+        unawaited(manager.triggerSync(reason: 'match_completed'));
       AnalyticsService.logMatchCompleted(
         matchId: state.matchId,
         resultType: state.resultType,
@@ -341,7 +384,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         state.status != MatchStatus.live ||
         state.innings.isEmpty ||
         state.events.any((event) =>
-            !event.isReversed && event.inningsId == state.activeInnings.inningsId) ||
+            !event.isReversed &&
+            event.inningsId == state.activeInnings.inningsId) ||
         (state.currentInningsIndex == 1 && !state.innings.first.isCompleted)) {
       await _db.updateMatchSnapshot(state.matchId, state.status.name, snapshot);
       return;
@@ -350,7 +394,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     final innings = state.activeInnings;
     final matchId = state.matchId;
     final cloudInningsId = GuestBackupService.cloudInningsUuidFor(
-      matchId, innings.inningsNumber,
+      matchId,
+      innings.inningsNumber,
     );
     final setupEventId = 'opening_players_$cloudInningsId';
     await _db.transaction(() async {
@@ -367,7 +412,9 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       ]) {
         for (final player in team.players) {
           final memberId = '${matchId}_${player.id}';
-          await _db.into(_db.syncQueueTable).insert(SyncQueueTableCompanion.insert(
+          await _db
+              .into(_db.syncQueueTable)
+              .insert(SyncQueueTableCompanion.insert(
                 entityType: const Value('match_player'),
                 entityId: Value(memberId),
                 eventId: Value(memberId),
@@ -400,7 +447,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
               'innings_number': innings.inningsNumber,
               if (innings.inningsNumber == 2)
                 'previous_delivery_ids': state.events
-                    .where((event) => !event.isReversed &&
+                    .where((event) =>
+                        !event.isReversed &&
                         event.inningsId == state.innings.first.inningsId)
                     .map((event) => event.eventId)
                     .toList(),
@@ -590,6 +638,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     DeliveryEvent event,
     MatchState state,
   ) async {
+    final privacyLocalOnly =
+        (await _db.getMatchById(event.matchId))?.privacyLocalOnly == true;
     final payload = jsonEncode(_cloudDeliveryPayload(event, state));
     await _db.saveDeliveryTransaction(
       DeliveriesTableCompanion.insert(
@@ -632,7 +682,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         eventId: Value(event.eventId),
         matchId: Value(event.matchId),
         payloadJson: Value(payload),
-        status: const Value('pending'),
+        status: Value(privacyLocalOnly ? 'blocked' : 'pending'),
+        errorMessage: Value(privacyLocalOnly ? 'privacy_local_only' : null),
         createdAt: Value(DateTime.now().millisecondsSinceEpoch),
         updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
@@ -739,6 +790,12 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     required String addedBy,
     String? reason,
   }) async {
+    final selectedPlayer = await _db.getPlayerById(player.id);
+    final privatePlayer = selectedPlayer == null ||
+        !PlayerIdentityPrivacy.isCloudEligible(selectedPlayer.identityPrivacy);
+    if (privatePlayer) await _db.markMatchPrivacyLocalOnly(state.matchId);
+    final privacyLocalOnly = privatePlayer ||
+        (await _db.getMatchById(state.matchId))?.privacyLocalOnly == true;
     final active = state.activeInnings;
     final eventId = 'late_player_${state.matchId}_${player.id}';
     final payload = <String, dynamic>{
@@ -782,6 +839,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         createdAt: DateTime.now().millisecondsSinceEpoch,
       ),
       SyncQueueTableCompanion.insert(
+        status: Value(privacyLocalOnly ? 'blocked' : 'pending'),
+        errorMessage: Value(privacyLocalOnly ? 'privacy_local_only' : null),
         eventId: Value(eventId),
         matchId: Value(state.matchId),
         payloadJson: Value(jsonEncode(payload)),
@@ -850,7 +909,11 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         final restored = MatchState.fromJson(
           jsonDecode(m.stateJson!) as Map<String, dynamic>,
         );
-        return restored.copyWith(
+        final stateWithNames = await _restoreMissingPlayerNames(
+          restored,
+          matchId,
+        );
+        return stateWithNames.copyWith(
           scheduledAt: restored.scheduledAt ?? m.scheduledAt,
           startedAt: restored.startedAt ?? m.startedAt,
           createdAt: restored.createdAt ?? m.createdAt,
@@ -1025,5 +1088,50 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       status = MatchStatus.completed;
 
     return engine.state.copyWith(status: status);
+  }
+
+  Future<MatchState> _restoreMissingPlayerNames(
+    MatchState state,
+    String matchId,
+  ) async {
+    final hasMissingNames = [
+      ...state.teamA.players,
+      ...state.teamB.players,
+    ].any((player) => player.name.trim().isEmpty);
+    if (!hasMissingNames) return state;
+
+    final localPlayers = await _db.getAllPlayers();
+    final localNames = {
+      for (final player in localPlayers)
+        if (player.name.trim().isNotEmpty) player.id: player.name.trim(),
+    };
+    final squadMembers = await _db.getMatchSquadMembers(matchId);
+    final snapshotNames = {
+      for (final member in squadMembers)
+        if (member.playerNameSnapshot.trim().isNotEmpty)
+          member.playerId: member.playerNameSnapshot.trim(),
+    };
+
+    List<Player> hydrate(List<Player> players) => players.map((player) {
+          if (player.name.trim().isNotEmpty) return player;
+          return player.copyWith(
+            name: localNames[player.id] ??
+                snapshotNames[player.id] ??
+                'Unknown player',
+          );
+        }).toList();
+
+    Team hydrateTeam(Team team) => Team(
+          id: team.id,
+          name: team.name,
+          shortName: team.shortName,
+          logoUrl: team.logoUrl,
+          players: hydrate(team.players),
+        );
+
+    return state.copyWith(
+      teamA: hydrateTeam(state.teamA),
+      teamB: hydrateTeam(state.teamB),
+    );
   }
 }

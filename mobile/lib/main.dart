@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +16,7 @@ import 'data/cloud/repositories/cloud_identity_repository.dart';
 import 'data/local/database.dart';
 import 'data/local/scoring_store_scope.dart';
 import 'core/auth/auth_repository.dart';
+import 'core/auth/firebase_role_claim_service.dart';
 import 'core/utils/phone_number_util.dart';
 import 'data/repositories/team_repository.dart';
 import 'data/repositories/match_repository.dart';
@@ -55,6 +58,7 @@ import 'core/auth/auth_state.dart';
 import 'core/auth/auth_notifier.dart';
 import 'core/services/supabase_service.dart';
 import 'core/services/analytics_service.dart';
+import 'core/services/crashlytics_service.dart';
 import 'presentation/auth/phone_login_screen.dart';
 import 'presentation/auth/otp_verification_screen.dart';
 import 'presentation/auth/profile_setup_screen.dart';
@@ -75,7 +79,8 @@ final Provider<AppDatabase> databaseProvider = Provider<AppDatabase>((ref) {
   }
   final scope = ref.watch(authNotifierProvider.select((state) {
     final uid = state.user?.id;
-    if (state.isAuthenticated && uid != null) return ScoringStoreScope.account(uid);
+    if (state.isAuthenticated && uid != null)
+      return ScoringStoreScope.account(uid);
     return state.isGuest ? ScoringStoreScope.guest : 'inactive';
   }));
   return stores.databaseFor(scope);
@@ -94,6 +99,24 @@ void main() async {
     debugPrint('[TurfScore:Main] Firebase initialization warning: $e');
   }
 
+  await CrashlyticsService.initialize();
+  unawaited(AnalyticsService.initialize());
+
+  User? firebaseUser;
+  try {
+    firebaseUser = FirebaseAuth.instance.currentUser;
+    if (firebaseUser != null) {
+      await FirebaseRoleClaimService(
+        readIdToken: (forceRefresh) => firebaseUser!.getIdToken(forceRefresh),
+      ).ensureAuthenticatedRole();
+    }
+  } catch (e) {
+    // Keep guest/offline scoring available, but do not query cloud data with an
+    // anonymous-role Firebase token. AuthRepository retries after sign-in.
+    debugPrint(
+        '[TurfScore:Main] Firebase role setup unavailable: ${e.runtimeType}');
+  }
+
   // Asynchronously initialize Supabase client
   await SupabaseService.initialize();
 
@@ -108,12 +131,6 @@ void main() async {
     debugPrint('[TurfScore:Main] Push notification initialization warning: $e');
   }
 
-  User? firebaseUser;
-  try {
-    firebaseUser = FirebaseAuth.instance.currentUser;
-  } catch (_) {
-    // The cached database ownership remains authoritative offline.
-  }
   final hadAuthenticatedSession =
       prefs.getString(AuthRepository.keyUserMode) == 'authenticated';
   final samePhone = hadAuthenticatedSession &&
@@ -212,7 +229,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         }
         if (requiresSetup == false && isAuthPage) return '/';
       }
-      if (authState.mode != AuthMode.unauthenticated && currentLoc == '/welcome') {
+      if (authState.mode != AuthMode.unauthenticated &&
+          currentLoc == '/welcome') {
         return '/';
       }
       return null;
@@ -242,266 +260,299 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const DemoScoringScreen(),
       ),
-        ShellRoute(
-          navigatorKey: _shellNavigatorKey,
-          builder: (context, state, child) => MainScaffold(child: child),
-          routes: [
-            GoRoute(
-              path: '/',
-              builder: (context, state) => const HomeScreen(),
-            ),
-            GoRoute(
-              path: '/matches',
-              builder: (context, state) => const MatchesScreen(),
-            ),
-            GoRoute(
-              path: '/score',
-              builder: (context, state) => const ScoreTabScreen(),
-            ),
-            GoRoute(
-              path: '/teams',
-              builder: (context, state) => const TeamsListScreen(),
-            ),
-            GoRoute(
-              path: '/profile',
-              builder: (context, state) => const ProfileScreen(),
-            ),
-          ],
-        ),
-        GoRoute(
-          path: '/teams/create',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            final id = state.uri.queryParameters['id'];
-            return CreateTeamScreen(initialTeamId: id);
-          },
-        ),
-        GoRoute(
-          path: '/teams/details',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) =>
-              TeamDetailsScreen(team: state.extra as TeamsTableData),
-        ),
-        GoRoute(
-          path: '/teams/add-players/:teamId',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) => AddPlayersScreen(
-            teamId: state.pathParameters['teamId']!,
-            returnToMatchSetup:
-                state.uri.queryParameters['returnToMatchSetup'] == 'true',
+      ShellRoute(
+        navigatorKey: _shellNavigatorKey,
+        builder: (context, state, child) => MainScaffold(child: child),
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (context, state) => const HomeScreen(),
           ),
+          GoRoute(
+            path: '/matches',
+            builder: (context, state) => const MatchesScreen(),
+          ),
+          GoRoute(
+            path: '/score',
+            builder: (context, state) => const ScoreTabScreen(),
+          ),
+          GoRoute(
+            path: '/teams',
+            builder: (context, state) => const TeamsListScreen(),
+          ),
+          GoRoute(
+            path: '/profile',
+            builder: (context, state) => const ProfileScreen(),
+          ),
+        ],
+      ),
+      GoRoute(
+        path: '/teams/create',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final id = state.uri.queryParameters['id'];
+          return CreateTeamScreen(initialTeamId: id);
+        },
+      ),
+      GoRoute(
+        path: '/teams/details',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) =>
+            TeamDetailsScreen(team: state.extra as TeamsTableData),
+      ),
+      GoRoute(
+        path: '/teams/add-players/:teamId',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => AddPlayersScreen(
+          teamId: state.pathParameters['teamId']!,
+          returnToMatchSetup:
+              state.uri.queryParameters['returnToMatchSetup'] == 'true',
         ),
-        GoRoute(
-          path: '/matches/create',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            final preselectId = state.uri.queryParameters['preselectTeamId'];
-            final draftId = state.uri.queryParameters['draftId'];
-            return MatchSetupWizard(
-              preselectTeamId: preselectId,
-              draftId: draftId,
-            );
-          },
-        ),
-        GoRoute(
-          path: '/matches/:matchId/scoring',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            final matchId = state.pathParameters['matchId']!;
-            final matchState = state.extra as MatchState?;
-            if (matchState != null) {
-              if (_isTerminalMatch(matchState)) {
-                return _terminalMatchScreen(matchState);
+      ),
+      GoRoute(
+        path: '/matches/create',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final preselectId = state.uri.queryParameters['preselectTeamId'];
+          final draftId = state.uri.queryParameters['draftId'];
+          return MatchSetupWizard(
+            preselectTeamId: preselectId,
+            draftId: draftId,
+          );
+        },
+      ),
+      GoRoute(
+        path: '/matches/:matchId/scoring',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final matchId = state.pathParameters['matchId']!;
+          final matchState = state.extra as MatchState?;
+          if (matchState != null) {
+            if (_isTerminalMatch(matchState)) {
+              return _terminalMatchScreen(matchState);
+            }
+            final validation =
+                MatchDestinationResolver.validateLiveState(matchState);
+            if (validation != null) {
+              return LiveMatchRecoveryScreen(
+                  matchId: matchId, reason: validation);
+            }
+            return LiveScoringScreen(
+                initialMatchState: matchState, deviceId: 'device_123');
+          }
+          return FutureBuilder<MatchState?>(
+            future: ref.read(matchRepositoryProvider).getMatchState(matchId),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Scaffold(
+                    body: Center(child: CircularProgressIndicator()));
               }
-              final validation =
-                  MatchDestinationResolver.validateLiveState(matchState);
+              if (snapshot.hasError || snapshot.data == null) {
+                return LiveMatchRecoveryScreen(
+                  matchId: matchId,
+                  reason: snapshot.hasError
+                      ? snapshot.error.toString()
+                      : 'The saved match state could not be found.',
+                );
+              }
+              if (_isTerminalMatch(snapshot.data!)) {
+                return _terminalMatchScreen(snapshot.data!);
+              }
+              final validation = MatchDestinationResolver.validateLiveState(
+                snapshot.data,
+              );
               if (validation != null) {
                 return LiveMatchRecoveryScreen(
-                    matchId: matchId, reason: validation);
+                  matchId: matchId,
+                  reason: validation,
+                );
               }
               return LiveScoringScreen(
-                  initialMatchState: matchState, deviceId: 'device_123');
-            }
-            return FutureBuilder<MatchState?>(
-              future: ref.read(matchRepositoryProvider).getMatchState(matchId),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Scaffold(
-                      body: Center(child: CircularProgressIndicator()));
-                }
-                if (snapshot.hasError || snapshot.data == null) {
-                  return LiveMatchRecoveryScreen(
-                    matchId: matchId,
-                    reason: snapshot.hasError
-                        ? snapshot.error.toString()
-                        : 'The saved match state could not be found.',
-                  );
-                }
-                if (_isTerminalMatch(snapshot.data!)) {
-                  return _terminalMatchScreen(snapshot.data!);
-                }
-                final validation = MatchDestinationResolver.validateLiveState(
-                  snapshot.data,
-                );
-                if (validation != null) {
-                  return LiveMatchRecoveryScreen(
-                    matchId: matchId,
-                    reason: validation,
-                  );
-                }
-                return LiveScoringScreen(
-                    initialMatchState: snapshot.data!, deviceId: 'device_123');
-              },
-            );
-          },
-        ),
-        GoRoute(
-          path: '/scoring',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            final matchState = state.extra as MatchState?;
-            if (matchState != null) {
-              return LiveScoringScreen(
-                initialMatchState: matchState,
-                deviceId: 'device_123',
-              );
-            }
-            return FutureBuilder<MatchesTableData?>(
-              future: ref.read(matchRepositoryProvider).getActiveMatch(),
-              builder: (context, snapshot) {
-                final active = snapshot.data;
-                if (active == null) {
-                  return const Scaffold(
-                      body: Center(child: Text('No active match found.')));
-                }
-                return FutureBuilder<MatchState?>(
-                  future: ref
+                  initialMatchState: snapshot.data!, deviceId: 'device_123');
+            },
+          );
+        },
+      ),
+      GoRoute(
+        path: '/matches/:matchId/live-scorecard',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final matchId = state.pathParameters['matchId']!;
+          return FutureBuilder<MatchState?>(
+            future: ref.read(matchRepositoryProvider).getMatchState(matchId),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Scaffold(
+                    body: Center(child: CircularProgressIndicator()));
+              }
+              final matchState = snapshot.data;
+              if (snapshot.hasError || matchState == null) {
+                return const Scaffold(
+                    body:
+                        Center(child: Text('Couldn’t load this live score.')));
+              }
+              return ScorecardScreen(
+                engine: CricketScoringEngine(matchState),
+                onRefreshLive: () async {
+                  await refreshAuthenticatedCloudData(ref.container);
+                  return ref
                       .read(matchRepositoryProvider)
-                      .getMatchState(active.id),
-                  builder: (context, snap2) {
-                    if (!snap2.hasData) {
-                      return const Scaffold(
-                          body: Center(child: CircularProgressIndicator()));
-                    }
-                    if (_isTerminalMatch(snap2.data!)) {
-                      return _terminalMatchScreen(snap2.data!);
-                    }
-                    return LiveScoringScreen(
-                        initialMatchState: snap2.data!, deviceId: 'device_123');
-                  },
-                );
-              },
+                      .getMatchState(matchId);
+                },
+              );
+            },
+          );
+        },
+      ),
+      GoRoute(
+        path: '/scoring',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final matchState = state.extra as MatchState?;
+          if (matchState != null) {
+            return LiveScoringScreen(
+              initialMatchState: matchState,
+              deviceId: 'device_123',
             );
-          },
-        ),
-        GoRoute(
-          path: '/scorecard',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            final engine = state.extra as CricketScoringEngine;
-            return ScorecardScreen(engine: engine);
-          },
-        ),
-        GoRoute(
-          path: '/matches/history/:matchId',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            final matchId = state.pathParameters['matchId']!;
-            final repository = CompletedScorecardRepository(
-              ref.read(matchRepositoryProvider),
-            );
-            return FutureBuilder<CompletedMatchScorecard>(
-              future: repository.loadCompletedScorecard(matchId),
-              builder: (context, snapshot) {
-                if (!snapshot.hasData) {
-                  return const Scaffold(
-                      body: Center(child: CircularProgressIndicator()));
-                }
-                return CompletedMatchDetailsScreen(
-                  matchState: snapshot.data!.matchState,
-                );
-              },
-            );
-          },
-        ),
-        GoRoute(
-          path: '/matches/history/:matchId/pdf',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            final matchId = state.pathParameters['matchId']!;
-            final repository = CompletedScorecardRepository(
-              ref.read(matchRepositoryProvider),
-            );
-            return FutureBuilder<CompletedMatchScorecard>(
-              future: repository.loadCompletedScorecard(matchId),
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Scaffold(
-                    appBar: AppBar(title: const Text('PDF Scorecard')),
-                    body: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          snapshot.error.toString(),
-                          textAlign: TextAlign.center,
-                        ),
+          }
+          return FutureBuilder<MatchesTableData?>(
+            future: ref.read(matchRepositoryProvider).getActiveMatch(),
+            builder: (context, snapshot) {
+              final active = snapshot.data;
+              if (active == null) {
+                return const Scaffold(
+                    body: Center(child: Text('No active match found.')));
+              }
+              return FutureBuilder<MatchState?>(
+                future:
+                    ref.read(matchRepositoryProvider).getMatchState(active.id),
+                builder: (context, snap2) {
+                  if (!snap2.hasData) {
+                    return const Scaffold(
+                        body: Center(child: CircularProgressIndicator()));
+                  }
+                  if (_isTerminalMatch(snap2.data!)) {
+                    return _terminalMatchScreen(snap2.data!);
+                  }
+                  return LiveScoringScreen(
+                      initialMatchState: snap2.data!, deviceId: 'device_123');
+                },
+              );
+            },
+          );
+        },
+      ),
+      GoRoute(
+        path: '/scorecard',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final engine = state.extra as CricketScoringEngine;
+          return ScorecardScreen(engine: engine);
+        },
+      ),
+      GoRoute(
+        path: '/matches/history/:matchId',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final matchId = state.pathParameters['matchId']!;
+          final repository = CompletedScorecardRepository(
+            ref.read(matchRepositoryProvider),
+          );
+          return FutureBuilder<CompletedMatchScorecard>(
+            future: repository.loadCompletedScorecard(matchId),
+            builder: (context, snapshot) {
+              if (!snapshot.hasData) {
+                return const Scaffold(
+                    body: Center(child: CircularProgressIndicator()));
+              }
+              return CompletedMatchDetailsScreen(
+                matchState: snapshot.data!.matchState,
+              );
+            },
+          );
+        },
+      ),
+      GoRoute(
+        path: '/matches/history/:matchId/pdf',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final matchId = state.pathParameters['matchId']!;
+          final repository = CompletedScorecardRepository(
+            ref.read(matchRepositoryProvider),
+          );
+          return FutureBuilder<CompletedMatchScorecard>(
+            future: repository.loadCompletedScorecard(matchId),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Scaffold(
+                  appBar: AppBar(title: const Text('PDF Scorecard')),
+                  body: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        snapshot.error.toString(),
+                        textAlign: TextAlign.center,
                       ),
                     ),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const Scaffold(
-                    body: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                return PdfPreviewScreen(
-                  matchState: snapshot.data!.matchState,
+                  ),
                 );
-              },
-            );
-          },
-        ),
-        GoRoute(
-          path: '/profile/personalize',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) => const PersonalizationScreen(),
-        ),
-        GoRoute(
-          path: '/profile/launcher-icon',
-          parentNavigatorKey: _rootNavigatorKey,
-          redirect: (context, state) {
-            final enabled = ref.read(featureFlagsProvider).enableLauncherIconPreview;
-            if (!enabled) {
-              return '/profile';
-            }
-            return null;
-          },
-          builder: (context, state) => const LauncherIconScreen(),
-        ),
-        GoRoute(
-          path: '/profile/stats',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) {
-            AnalyticsService.logMyStatisticsViewed();
-            final stats = state.extra as PlayerCareerStats?;
-            return MyStatisticsScreen(
-              stats: stats,
-            );
-          },
-        ),
-        GoRoute(
-          path: '/notifications',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) => const NotificationsScreen(),
-        ),
-        GoRoute(
-          path: '/profile/notifications/preferences',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) => const NotificationPreferencesScreen(),
-        ),
-      ],
-    );
-  });
+              }
+              if (!snapshot.hasData) {
+                return const Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                );
+              }
+              return PdfPreviewScreen(
+                matchState: snapshot.data!.matchState,
+              );
+            },
+          );
+        },
+      ),
+      GoRoute(
+        path: '/profile/personalize',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const PersonalizationScreen(),
+      ),
+      GoRoute(
+        path: '/profile/launcher-icon',
+        parentNavigatorKey: _rootNavigatorKey,
+        redirect: (context, state) {
+          final enabled =
+              ref.read(featureFlagsProvider).enableLauncherIconPreview;
+          if (!enabled) {
+            return '/profile';
+          }
+          return null;
+        },
+        builder: (context, state) => const LauncherIconScreen(),
+      ),
+      GoRoute(
+        path: '/profile/stats',
+        redirect: (context, state) =>
+            ref.read(authNotifierProvider).isGuest ? '/auth/phone' : null,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          AnalyticsService.logMyStatisticsViewed();
+          final stats = state.extra as PlayerCareerStats?;
+          return MyStatisticsScreen(
+            stats: stats,
+          );
+        },
+      ),
+      GoRoute(
+        path: '/notifications',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        path: '/profile/notifications/preferences',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const NotificationPreferencesScreen(),
+      ),
+    ],
+  );
+});
 
 bool _isTerminalMatch(MatchState state) =>
     MatchDestinationResolver.isReadOnlyStatus(state.status);
@@ -574,14 +625,28 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
         if (!SupabaseService.isInitialized) return;
         String? profileId = await SupabaseService.resolveCurrentProfileId();
         if (!mounted || ref.read(authNotifierProvider).user?.id != uid) return;
-        if (profileId == null && AuthUser.usableDisplayName(user.displayName) != null) {
+        final identityRepository = CloudIdentityRepository();
+        final profileName = AuthUser.usableDisplayName(user.displayName);
+        final canonicalExists = profileId == null
+            ? false
+            : await identityRepository.hasCanonicalPlayer(profileId);
+        if (!mounted || ref.read(authNotifierProvider).user?.id != uid) return;
+        if (profileName != null &&
+            (profileId == null || canonicalExists == false)) {
           try {
-            profileId = (await CloudIdentityRepository().syncUserIdentity(
+            final identity = await identityRepository.syncUserIdentity(
+              firebaseUid: uid,
               rawPhone: phone,
-              displayName: user.displayName,
-            ))?.profileId;
+              displayName: profileName,
+            );
+            if (identity != null &&
+                identity.profileId.isNotEmpty &&
+                !identity.hasConflict) {
+              profileId = identity.profileId;
+            }
           } catch (error) {
-            debugPrint('[TurfScore:Main] Profile bootstrap unavailable: $error');
+            debugPrint(
+                '[TurfScore:Main] Profile bootstrap unavailable: $error');
           }
         }
         if (!mounted || ref.read(authNotifierProvider).user?.id != uid) return;
@@ -600,15 +665,26 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
 
         final guestBackupKey = 'guest_backup_requested_$uid';
         if (prefs.getBool(guestBackupKey) == true) {
-          final completed = await ref.read(guestBackupServiceProvider)
-              .startGuestBackup(uid, verifiedUserPhone: phone,
-                  resolvedProfileId: profileId);
+          final backupService = ref.read(guestBackupServiceProvider);
+          final completed = await backupService.startGuestBackup(uid,
+              verifiedUserPhone: phone, resolvedProfileId: profileId);
           if (completed) await prefs.remove(guestBackupKey);
+          if (completed &&
+              backupService.lastExcludedPrivateDataCount > 0 &&
+              mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+              content: Text(
+                'Matches involving youth or age-unknown players remain on this device and were not backed up.',
+              ),
+            ));
+          }
         }
         if (!isCurrentAccount()) return;
 
         try {
-          await ref.read(syncManagerProvider).triggerSync(reason: 'account_refresh');
+          await ref
+              .read(syncManagerProvider)
+              .triggerSync(reason: 'account_refresh');
         } catch (error) {
           debugPrint('[TurfScore:Main] Queue processing unavailable: $error');
         }
@@ -617,7 +693,8 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
           final reconciled = await SupabaseService.client
               ?.rpc('reconcile_my_historical_players_rpc');
           if (!isCurrentAccount()) return;
-          if (reconciled is Map && reconciled['historical_player_ids'] is List) {
+          if (reconciled is Map &&
+              reconciled['historical_player_ids'] is List) {
             final historicalIds =
                 List<String>.from(reconciled['historical_player_ids'] as List);
             final canonicalId = reconciled['canonical_player_id'] as String?;
@@ -629,13 +706,15 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
           }
         } catch (error) {
           // Keep the last server-confirmed identities for offline scoring.
-          debugPrint('[TurfScore:Main] Historical player refresh unavailable: ${error.runtimeType}');
+          debugPrint(
+              '[TurfScore:Main] Historical player refresh unavailable: ${error.runtimeType}');
         }
         if (!isCurrentAccount()) return;
-        final result = await ref.read(cloudRestoreServiceProvider).restoreUserData(
-              profileId,
-              isCurrentAccount: isCurrentAccount,
-            );
+        final result =
+            await ref.read(cloudRestoreServiceProvider).restoreUserData(
+                  profileId,
+                  isCurrentAccount: isCurrentAccount,
+                );
         if (!isCurrentAccount()) return;
         if (result.isSuccess || result.isPartial) {
           final skipped = result.skippedMatches.length;
@@ -652,7 +731,8 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
         } else {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
             content: const Text('Cloud restore could not finish.'),
-            action: SnackBarAction(label: 'Retry', onPressed: _checkAndStartSync),
+            action:
+                SnackBarAction(label: 'Retry', onPressed: _checkAndStartSync),
           ));
         }
       }
@@ -759,7 +839,9 @@ class WelcomeScreen extends ConsumerWidget {
               OutlinedButton.icon(
                 onPressed: () async {
                   AnalyticsService.logGuestContinueSelected();
-                  await ref.read(authNotifierProvider.notifier).continueAsGuest();
+                  await ref
+                      .read(authNotifierProvider.notifier)
+                      .continueAsGuest();
                   AnalyticsService.logGuestSessionStarted();
                   if (context.mounted) context.go('/');
                 },
@@ -915,8 +997,8 @@ class HomeScreen extends ConsumerWidget {
                         return const Text('Match ready to resume',
                             style: TextStyle(color: Colors.white70));
                       }
-                      final issue =
-                          MatchDestinationResolver.validateLiveState(matchState);
+                      final issue = MatchDestinationResolver.validateLiveState(
+                          matchState);
                       if (issue != null) {
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
@@ -1265,7 +1347,8 @@ class HomeScreen extends ConsumerWidget {
                       : AppColors.primaryTint,
                   radius: 18,
                   child: Icon(icon,
-                      color: featured ? AppColors.heroAccent : AppColors.primary,
+                      color:
+                          featured ? AppColors.heroAccent : AppColors.primary,
                       size: 21),
                 ),
                 const Spacer(),
@@ -1398,6 +1481,8 @@ class HomeScreen extends ConsumerWidget {
             MatchDestinationResolver.routeFor(
               matchId: m.id,
               status: m.status,
+              readOnlyLive: m.currentScorerDeviceId ==
+                  AppDatabase.participantReadOnlyScorerDeviceId,
             ),
           ),
           borderRadius: BorderRadius.circular(14),
@@ -1476,6 +1561,27 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
     super.dispose();
   }
 
+  Future<void> _refreshMatches() async {
+    try {
+      final result = await refreshAuthenticatedCloudData(
+        ProviderScope.containerOf(ref.context, listen: false),
+      );
+      ref.invalidate(matchHistoryStreamProvider);
+      if (result != null && !result.isSuccess && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Could not refresh cloud match history.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not refresh match history.')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final matchesAsync = ref.watch(matchHistoryStreamProvider);
@@ -1484,6 +1590,11 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
       appBar: AppBar(
         title: const Text('Match History'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Refresh match history',
+            onPressed: _refreshMatches,
+          ),
           IconButton(
             icon: Icon(
                 _sortNewestFirst ? Icons.south_rounded : Icons.north_rounded),
@@ -1672,7 +1783,11 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                           final route = MatchDestinationResolver.routeFor(
                             matchId: m.id,
                             status: m.status,
+                            readOnlyLive: m.currentScorerDeviceId ==
+                                AppDatabase.participantReadOnlyScorerDeviceId,
                           );
+                          final isParticipantLive = m.currentScorerDeviceId ==
+                              AppDatabase.participantReadOnlyScorerDeviceId;
                           return AppCard(
                             margin: const EdgeInsets.only(bottom: 10),
                             elevated: false,
@@ -1739,7 +1854,9 @@ class _MatchesScreenState extends ConsumerState<MatchesScreen> {
                                     Expanded(
                                       child: Text(
                                         MatchDestinationResolver.actionLabel(
-                                            m.status),
+                                          m.status,
+                                          readOnlyLive: isParticipantLive,
+                                        ),
                                         style: const TextStyle(
                                             color: AppColors.primary,
                                             fontWeight: FontWeight.w700),
@@ -1806,86 +1923,84 @@ class ScoreTabScreen extends ConsumerWidget {
       return ScorecardScreen(
         engine: CricketScoringEngine(liveState),
         onResumeScoring: () => context.push(MatchDestinationResolver.routeFor(
-          matchId: active.id, status: active.status,
+          matchId: active.id,
+          status: active.status,
         )),
       );
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Live Score')),
       body: activeMatch.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, stack) =>
-                const Center(child: Text('Couldn’t load live scoring.')),
-            data: (active) {
-              if (active != null) {
-                return matchState?.isLoading == true
-                    ? const Center(child: CircularProgressIndicator())
-                    : const Center(child: Text('Couldn’t load this scorecard.'));
-              }
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) =>
+            const Center(child: Text('Couldn’t load live scoring.')),
+        data: (active) {
+          if (active != null) {
+            return matchState?.isLoading == true
+                ? const Center(child: CircularProgressIndicator())
+                : const Center(child: Text('Couldn’t load this scorecard.'));
+          }
 
-              final drafts = ref.watch(draftMatchesStreamProvider).valueOrNull;
-              final draft =
-                  drafts == null || drafts.isEmpty ? null : drafts.first;
-              return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AppCard(
-                      color: AppColors.heroInk,
-                      elevated: false,
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.scoreboard_outlined,
-                              color: AppColors.heroAccent, size: 30),
-                          const SizedBox(height: 14),
-                          Text('No live match',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .headlineSmall
-                                  ?.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                  )),
-                          const SizedBox(height: 6),
-                          Text(
-                              draft?.matchName ??
-                                  'Set up a match to start ball-by-ball scoring.',
-                              style:
-                                  const TextStyle(color: AppColors.heroLabel)),
-                          const SizedBox(height: 20),
-                          PrimaryButton(
-                            label:
-                                draft == null ? 'Create Match' : 'Resume draft',
-                            icon: draft == null
-                                ? Icons.add_rounded
-                                : Icons.play_arrow_rounded,
-                            onPressed: () => context.push(draft == null
-                                ? '/matches/create'
-                                : '/matches/create?draftId=${draft.id}'),
-                          ),
-                        ],
+          final drafts = ref.watch(draftMatchesStreamProvider).valueOrNull;
+          final draft = drafts == null || drafts.isEmpty ? null : drafts.first;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppCard(
+                  color: AppColors.heroInk,
+                  elevated: false,
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.scoreboard_outlined,
+                          color: AppColors.heroAccent, size: 30),
+                      const SizedBox(height: 14),
+                      Text('No live match',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineSmall
+                              ?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                              )),
+                      const SizedBox(height: 6),
+                      Text(
+                          draft?.matchName ??
+                              'Set up a match to start ball-by-ball scoring.',
+                          style: const TextStyle(color: AppColors.heroLabel)),
+                      const SizedBox(height: 20),
+                      PrimaryButton(
+                        label: draft == null ? 'Create Match' : 'Resume draft',
+                        icon: draft == null
+                            ? Icons.add_rounded
+                            : Icons.play_arrow_rounded,
+                        onPressed: () => context.push(draft == null
+                            ? '/matches/create'
+                            : '/matches/create?draftId=${draft.id}'),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    AppCard(
-                      padding: EdgeInsets.zero,
-                      elevated: false,
-                      child: ListTile(
-                        leading: const Icon(Icons.history_rounded,
-                            color: AppColors.primary),
-                        title: const Text('Match History'),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => context.go('/matches'),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              );
-            },
-          ),
+                const SizedBox(height: 12),
+                AppCard(
+                  padding: EdgeInsets.zero,
+                  elevated: false,
+                  child: ListTile(
+                    leading: const Icon(Icons.history_rounded,
+                        color: AppColors.primary),
+                    title: const Text('Match History'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.go('/matches'),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

@@ -10,6 +10,9 @@ import '../../data/local/database.dart';
 import 'auth_service.dart';
 import 'auth_state.dart';
 import 'firebase_auth_service.dart';
+import 'firebase_role_claim_service.dart';
+
+typedef FirebaseRoleClaimEnsurer = Future<void> Function(String firebaseUid);
 
 class AuthRepository {
   final SharedPreferences _prefs;
@@ -18,12 +21,15 @@ class AuthRepository {
   final AppDatabase? _legacyDatabase;
   final AppDatabase? Function(String uid)? accountDatabase;
   final bool usesAccountScopedStorage;
+  final FirebaseRoleClaimEnsurer? roleClaimEnsurer;
 
   static const String keyUserMode = 'auth_user_mode';
   static const String keyUserDisplayName = 'auth_user_display_name';
   static const String keyUserPhone = 'auth_user_phone';
   static const String keyUserDisplayNameOwner = 'auth_user_display_name_owner';
   static const String keyLegacyPersonalizationName = 'profile_user_name';
+  static const String keyPendingAccountDeletionUid =
+      'auth_pending_account_deletion_uid';
 
   AuthRepository(
     this._prefs, {
@@ -32,6 +38,7 @@ class AuthRepository {
     AppDatabase? db,
     this.accountDatabase,
     this.usesAccountScopedStorage = false,
+    this.roleClaimEnsurer,
   })  : _authService = authService ?? FirebaseAuthService(),
         _identityRepository = identityRepository ?? CloudIdentityRepository(),
         _legacyDatabase = db;
@@ -40,7 +47,32 @@ class AuthRepository {
 
   /// Helper to normalize phone numbers into E.164 format via centralized utility.
   static String normalizePhoneNumber(String dialCode, String rawNumber) {
-    return PhoneNumberUtil.normalize('$dialCode$rawNumber');
+    final trimmed = rawNumber.trim();
+    if (trimmed.startsWith('+')) {
+      return PhoneNumberUtil.normalize(
+        trimmed,
+        defaultCountryCode: dialCode,
+      );
+    }
+
+    final cleanDialCode = dialCode.trim().startsWith('+')
+        ? dialCode.trim()
+        : '+${dialCode.trim()}';
+    final codeDigits = cleanDialCode.replaceAll(RegExp(r'\D'), '');
+    final rawDigits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (codeDigits.isNotEmpty &&
+        rawDigits.length == 10 + codeDigits.length &&
+        rawDigits.startsWith(codeDigits)) {
+      return PhoneNumberUtil.normalize(
+        trimmed,
+        defaultCountryCode: cleanDialCode,
+      );
+    }
+
+    return PhoneNumberUtil.normalize(
+      '$cleanDialCode$trimmed',
+      defaultCountryCode: cleanDialCode,
+    );
   }
 
   /// Helper to safely mask phone numbers for development/debug logs.
@@ -56,10 +88,34 @@ class AuthRepository {
   Future<AuthState> getInitialAuthState() async {
     try {
       await _authService.initialize();
-      final currentUser = _authService.getCurrentUser();
+      var currentUser = _authService.getCurrentUser();
+
+      // If local Firebase sign-out was interrupted after a deletion request
+      // was accepted, never restore that account into the app on restart.
+      final pendingDeletionUid = _prefs.getString(keyPendingAccountDeletionUid);
+      if (pendingDeletionUid != null) {
+        if (currentUser?.id == pendingDeletionUid) {
+          try {
+            await _authService.signOut();
+            currentUser = null;
+          } catch (error) {
+            debugPrint(
+              '[TurfScore:AuthRepository] Pending deletion sign-out retry failed: ${error.runtimeType}',
+            );
+            // Keep the durable fence and fail closed if local Firebase sign-out
+            // cannot be completed. Never restore this account into the UI.
+            return AuthState.unauthenticated();
+          }
+        }
+        if (currentUser?.id != pendingDeletionUid) {
+          await _prefs.remove(keyPendingAccountDeletionUid);
+        }
+      }
 
       if (currentUser != null && currentUser.id != null) {
         debugPrint('[TurfScore][ORDER] step=3 FirebaseUserAvailable');
+
+        await _ensureFirebaseSupabaseRole(currentUser.id!);
 
         final cachedPhone =
             currentUser.phoneNumber ?? _prefs.getString(keyUserPhone) ?? '';
@@ -152,7 +208,10 @@ class AuthRepository {
 
     final normalizedPhone = PhoneNumberUtil.normalize(phone);
 
-    // 1. Force refresh once to obtain the custom role claim from Firebase
+    await _ensureFirebaseSupabaseRole(user.id!);
+
+    // The role-claim service has refreshed the token before any Supabase
+    // identity or profile query runs.
     try {
       final fbUser = fb.FirebaseAuth.instance.currentUser;
       final rawToken = await fbUser?.getIdToken(true);
@@ -181,8 +240,31 @@ stack=$diagStack''');
 
     final profile = await _resolveProfile(user);
 
-    // Leave profile creation to explicit onboarding. Existing accounts are
-    // resolved before navigation, and their identity is synced on Home.
+    // A profile row can survive an interrupted signup while its canonical
+    // player row is missing. Repair it immediately after Firebase verifies
+    // this account, before navigation can leave the authenticated flow.
+    // This RPC derives the trusted phone from the Firebase JWT and is
+    // idempotent; it does not use a searched or client-asserted phone number.
+    if (profile.name != null &&
+        normalizedPhone.isNotEmpty &&
+        SupabaseService.isInitialized) {
+      try {
+        await _identityRepository
+            .syncUserIdentity(
+              firebaseUid: user.id,
+              rawPhone: normalizedPhone,
+              displayName: profile.name,
+            )
+            .timeout(const Duration(seconds: 8));
+      } catch (error) {
+        debugPrint(
+          '[TurfScore:AuthRepository] Identity repair deferred: ${error.runtimeType}',
+        );
+      }
+    }
+
+    // Leave profile creation to explicit onboarding. Existing profiles are
+    // resolved above and their canonical identities are repaired on sign-in.
     final authUser = AuthUser(
       id: user.id,
       phoneNumber: normalizedPhone,
@@ -197,6 +279,25 @@ stack=$diagStack''');
     final name = profile.name;
     if (name != null) await _cacheProfileName(user.id!, name);
     return authUser;
+  }
+
+  Future<void> _ensureFirebaseSupabaseRole(String expectedUid) async {
+    final injectedEnsurer = roleClaimEnsurer;
+    if (injectedEnsurer != null) {
+      await injectedEnsurer(expectedUid);
+      return;
+    }
+    // Alternate AuthService implementations are used by tests and do not have
+    // a Firebase ID token to refresh. Only the production Firebase adapter
+    // performs this Supabase custom-role synchronization.
+    if (_authService is! FirebaseAuthService) return;
+    final firebaseUser = fb.FirebaseAuth.instance.currentUser;
+    if (firebaseUser == null || firebaseUser.uid != expectedUid) {
+      throw StateError('Your verified sign-in expired. Please sign in again.');
+    }
+    await FirebaseRoleClaimService(
+      readIdToken: (forceRefresh) => firebaseUser.getIdToken(forceRefresh),
+    ).ensureAuthenticatedRole();
   }
 
   Future<({String? name, bool requiresSetup})> _resolveProfile(
@@ -235,7 +336,8 @@ stack=$diagStack''');
     }
   }
 
-  Future<String?> _verifiedLegacyPlayerName(String uid, String? verifiedPhone) async {
+  Future<String?> _verifiedLegacyPlayerName(
+      String uid, String? verifiedPhone) async {
     final localName = AuthUser.usableDisplayName(
       _prefs.getString(keyLegacyPersonalizationName),
     );
@@ -243,11 +345,14 @@ stack=$diagStack''');
     if (verifiedPhone == null || localName == null || db == null) return null;
 
     final matchingPlayers = (await db.getAllPlayers())
-        .where((player) => PhoneNumberUtil.areEqual(player.phone, verifiedPhone))
+        .where(
+            (player) => PhoneNumberUtil.areEqual(player.phone, verifiedPhone))
         .toList();
     if (matchingPlayers.length != 1) return null;
     final playerName = AuthUser.usableDisplayName(matchingPlayers.single.name);
-    return playerName?.toLowerCase() == localName.toLowerCase() ? playerName : null;
+    return playerName?.toLowerCase() == localName.toLowerCase()
+        ? playerName
+        : null;
   }
 
   /// A successful empty lookup is distinct from an unavailable request.
@@ -372,6 +477,7 @@ stack=$stackTrace''');
   }) async {
     final name = AuthUser.usableDisplayName(displayName);
     if (name == null) throw StateError('Please enter your player name.');
+    var setupStage = 'refresh_auth';
 
     try {
       await fb.FirebaseAuth.instance.currentUser?.getIdToken(true);
@@ -379,6 +485,7 @@ stack=$stackTrace''');
       // The authenticated profile lookup below is authoritative.
     }
     try {
+      setupStage = 'lookup_existing_profile';
       final existing = await fetchProfile(userId);
       final existingName =
           AuthUser.usableDisplayName(existing?['display_name'] as String?);
@@ -391,6 +498,7 @@ stack=$stackTrace''');
       String? profileId;
       if (playingDetails != null && client != null) {
         try {
+          setupStage = 'complete_profile_rpc';
           final result = await client.rpc('complete_player_profile_setup_rpc',
               params: {'p_name': name, ...playingDetails});
           profileId = (result as Map<String, dynamic>)['profile_id'] as String;
@@ -399,6 +507,7 @@ stack=$stackTrace''');
         }
       }
       if (profileId == null) {
+        setupStage = 'sync_identity_fallback';
         final result = await _identityRepository.syncUserIdentity(
           rawPhone: phone,
           displayName: name,
@@ -408,6 +517,7 @@ stack=$stackTrace''');
         }
         profileId = result.profileId;
       }
+      setupStage = 'verify_saved_profile';
       final saved = await fetchProfile(userId);
       final savedName =
           AuthUser.usableDisplayName(saved?['display_name'] as String?);
@@ -416,7 +526,17 @@ stack=$stackTrace''');
       }
       await _cacheProfileName(userId, savedName);
       return savedName;
-    } catch (_) {
+    } catch (error) {
+      final code = error is PostgrestException ? error.code : 'not_postgrest';
+      final constraint = error is PostgrestException
+          ? RegExp(r'unique constraint "([^"]+)"')
+                  .firstMatch(error.message)
+                  ?.group(1) ??
+              'unknown'
+          : 'not_applicable';
+      debugPrint(
+        '[TurfScore][PROFILE_SETUP] failed stage=$setupStage type=${error.runtimeType} code=$code constraint=$constraint',
+      );
       throw StateError(
         'TurfScore could not verify your account profile. Please try again shortly.',
       );
@@ -442,5 +562,19 @@ stack=$stackTrace''');
     await _prefs.remove(keyUserDisplayName);
     await _prefs.remove(keyUserDisplayNameOwner);
     await _prefs.remove(keyUserPhone);
+  }
+
+  /// Leaves the deleting account locally without applying normal sign-out's
+  /// unsynced-data block. Its account-scoped database is retained but inactive.
+  Future<void> signOutAfterDeletion(String uid) async {
+    await _prefs.setString(keyPendingAccountDeletionUid, uid);
+    await _prefs.setString(keyUserMode, 'unauthenticated');
+    await _prefs.remove(keyUserDisplayName);
+    await _prefs.remove(keyUserDisplayNameOwner);
+    await _prefs.remove(keyUserPhone);
+    SupabaseService.clearProfileCache();
+
+    await _authService.signOut();
+    await _prefs.remove(keyPendingAccountDeletionUid);
   }
 }

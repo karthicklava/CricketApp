@@ -2,6 +2,7 @@ import 'package:cricket_scoring_engine/cricket_scoring_engine.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/utils/player_sorting.dart';
+import '../../../core/privacy/player_identity_privacy.dart';
 
 enum LatePlayerSource { existing, create }
 
@@ -16,6 +17,7 @@ class LatePlayerSelection {
   final bool isEligibleBowler;
   final bool isWicketKeeper;
   final bool addPermanently;
+  final String identityPrivacy;
 
   const LatePlayerSelection({
     required this.source,
@@ -28,6 +30,7 @@ class LatePlayerSelection {
     required this.isEligibleBowler,
     required this.isWicketKeeper,
     required this.addPermanently,
+    this.identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown,
   });
 }
 
@@ -39,6 +42,7 @@ class ExistingPlayerOption {
   final BattingStyle battingStyle;
   final BowlingStyle bowlingStyle;
   final bool isWicketKeeper;
+  final String identityPrivacy;
 
   const ExistingPlayerOption({
     required this.id,
@@ -48,6 +52,7 @@ class ExistingPlayerOption {
     required this.battingStyle,
     required this.bowlingStyle,
     required this.isWicketKeeper,
+    this.identityPrivacy = PlayerIdentityPrivacy.unclassified,
   });
 }
 
@@ -79,6 +84,7 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
   bool _eligibleBowler = true;
   bool _wicketKeeper = false;
   bool _permanent = true;
+  String _identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown;
 
   @override
   void initState() {
@@ -110,17 +116,24 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
           isEligibleBowler: _existing!.bowlingStyle != BowlingStyle.none,
           isWicketKeeper: _existing!.isWicketKeeper,
           addPermanently: true,
+          identityPrivacy: _existing!.identityPrivacy,
         ),
       );
       return;
     }
-    if (!_formKey.currentState!.validate()) return;
+    if (_identityPrivacy == PlayerIdentityPrivacy.adult &&
+        !_formKey.currentState!.validate()) return;
     Navigator.pop(
       context,
       LatePlayerSelection(
         source: _source,
-        name: _name.text.trim(),
-        jerseyNumber: _jersey.text.trim().isEmpty ? null : _jersey.text.trim(),
+        name: _identityPrivacy == PlayerIdentityPrivacy.adult
+            ? _name.text.trim()
+            : '',
+        jerseyNumber: _identityPrivacy == PlayerIdentityPrivacy.adult &&
+                _jersey.text.trim().isNotEmpty
+            ? _jersey.text.trim()
+            : null,
         role: _role,
         battingStyle: BattingStyle.rightHand,
         bowlingStyle:
@@ -128,6 +141,7 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
         isEligibleBowler: _eligibleBowler,
         isWicketKeeper: _wicketKeeper,
         addPermanently: _permanent,
+        identityPrivacy: _identityPrivacy,
       ),
     );
   }
@@ -193,20 +207,47 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
                     onChanged: (value) => setState(() => _existing = value),
                   )
                 else ...[
-                  TextFormField(
-                    controller: _name,
-                    autofocus: true,
-                    decoration:
-                        const InputDecoration(labelText: 'Player name *'),
-                    validator: (value) => value == null || value.trim().isEmpty
-                        ? 'Enter a player name.'
-                        : null,
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: PlayerIdentityPrivacy.adult,
+                        label: Text('Adult 18+'),
+                      ),
+                      ButtonSegment(
+                        value: PlayerIdentityPrivacy.youthOrUnknown,
+                        label: Text('Youth / unsure'),
+                      ),
+                    ],
+                    selected: {_identityPrivacy},
+                    onSelectionChanged: (value) => setState(() {
+                      _identityPrivacy = value.first;
+                      if (_identityPrivacy != PlayerIdentityPrivacy.adult) {
+                        _name.clear();
+                        _jersey.clear();
+                      }
+                    }),
                   ),
-                  TextFormField(
-                    controller: _jersey,
-                    decoration:
-                        const InputDecoration(labelText: 'Jersey number'),
-                  ),
+                  if (_identityPrivacy == PlayerIdentityPrivacy.adult) ...[
+                    const Text(
+                        'Select Adult 18+ only when you know the player is an adult.'),
+                    TextFormField(
+                      controller: _name,
+                      autofocus: true,
+                      decoration:
+                          const InputDecoration(labelText: 'Player name *'),
+                      validator: (value) =>
+                          value == null || value.trim().isEmpty
+                              ? 'Enter a player name.'
+                              : null,
+                    ),
+                    TextFormField(
+                      controller: _jersey,
+                      decoration:
+                          const InputDecoration(labelText: 'Jersey number'),
+                    ),
+                  ] else
+                    const Text(
+                        'No name, phone number, or jersey number is saved. This match will stay on this device and use a neutral player label.'),
                   DropdownButtonFormField<String>(
                     initialValue: _role,
                     decoration: const InputDecoration(labelText: 'Role'),

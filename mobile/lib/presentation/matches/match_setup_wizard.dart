@@ -9,6 +9,7 @@ import '../../data/repositories/team_repository.dart';
 import '../../data/repositories/match_repository.dart';
 import '../../data/local/database.dart';
 import '../../core/theme.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 import '../../core/rules/captain_rules.dart';
 import '../../core/rules/bowling_rule_config.dart';
 import '../../core/validation/match_setup_validation.dart';
@@ -71,8 +72,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
   bool _restoredTeamBSquad = false;
   bool _loadingTeamAPlayers = false;
   bool _loadingTeamBPlayers = false;
-  late final String _draftMatchId =
-      widget.draftId ?? const Uuid().v4();
+  late final String _draftMatchId = widget.draftId ?? const Uuid().v4();
   int get _minimumPlayersRequired => 2;
 
   // Step 4: Toss
@@ -182,20 +182,26 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         _selectedBSquad.addAll(
           (data['teamBSquad'] as List<dynamic>? ?? const []).cast<String>(),
         );
-        _tossCallingTeamId = data['tossCallingTeamId'] as String? ?? draft?.tossCallingTeamId;
+        _tossCallingTeamId =
+            data['tossCallingTeamId'] as String? ?? draft?.tossCallingTeamId;
         _tossCall = data['tossCall'] as String? ?? draft?.tossCall;
         _coinResult = data['coinResult'] as String? ?? draft?.coinResult;
-        _tossWinnerId = data['tossWinnerTeamId'] as String? ?? draft?.tossWinnerTeamId;
-        _tossDecision = data['tossDecision'] as String? ?? draft?.tossDecision ?? 'BAT';
+        _tossWinnerId =
+            data['tossWinnerTeamId'] as String? ?? draft?.tossWinnerTeamId;
+        _tossDecision =
+            data['tossDecision'] as String? ?? draft?.tossDecision ?? 'BAT';
         _strikerId = data['openingStrikerId'] as String?;
         _nonStrikerId = data['openingNonStrikerId'] as String?;
         _bowlerId = data['openingBowlerId'] as String?;
-        final usesSquadBowlingDefaults = data['usesSquadBowlingDefaults'] == true;
+        final usesSquadBowlingDefaults =
+            data['usesSquadBowlingDefaults'] == true;
         _eligibleABowlers.addAll(usesSquadBowlingDefaults
-            ? (data['eligibleABowlers'] as List<dynamic>? ?? const []).cast<String>()
+            ? (data['eligibleABowlers'] as List<dynamic>? ?? const [])
+                .cast<String>()
             : _selectedASquad);
         _eligibleBBowlers.addAll(usesSquadBowlingDefaults
-            ? (data['eligibleBBowlers'] as List<dynamic>? ?? const []).cast<String>()
+            ? (data['eligibleBBowlers'] as List<dynamic>? ?? const [])
+                .cast<String>()
             : _selectedBSquad);
         _bowlerLimitMode = BowlerLimitMode.values.firstWhere(
           (value) => value.name == data['bowlerLimitMode'],
@@ -498,7 +504,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     final selected = isTeamA ? _selectedASquad : _selectedBSquad;
     final eligible = isTeamA ? _eligibleABowlers : _eligibleBBowlers;
     setState(() {
-      final newIds = players.map((player) => player.id).toSet().difference(selected);
+      final newIds =
+          players.map((player) => player.id).toSet().difference(selected);
       selected.addAll(newIds);
       eligible.addAll(newIds);
     });
@@ -563,6 +570,28 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         .join(', ');
     return 'Selected for both teams: $names. '
         'Keep each player in only one match squad.';
+  }
+
+  List<Player> _matchPlayersWithSafeNames(
+    List<PlayersTableData> players,
+    String teamLabel,
+    Set<String> eligibleBowlers,
+  ) {
+    var privateIndex = 0;
+    return players.map((player) {
+      final privateIdentity =
+          !PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy);
+      final safeName = privateIdentity
+          ? PlayerIdentityPrivacy.matchLabel(teamLabel, ++privateIndex)
+          : player.name;
+      return Player(
+        id: player.id,
+        name: safeName,
+        battingStyle: _parseBattingStyle(player.battingStyle),
+        bowlingStyle: _parseBowlingStyle(player.bowlingStyle),
+        isEligibleBowler: eligibleBowlers.contains(player.id),
+      );
+    }).toList();
   }
 
   void _startMatch() async {
@@ -655,31 +684,21 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         id: _teamA!.id,
         name: _teamA!.name,
         shortName: _teamA!.shortName,
-        players: _teamAPlayers
-            .where((p) => _selectedASquad.contains(p.id))
-            .map((p) => Player(
-                  id: p.id,
-                  name: p.name,
-                  battingStyle: _parseBattingStyle(p.battingStyle),
-                  bowlingStyle: _parseBowlingStyle(p.bowlingStyle),
-                  isEligibleBowler: _eligibleABowlers.contains(p.id),
-                ))
-            .toList(),
+        players: _matchPlayersWithSafeNames(
+          _teamAPlayers.where((p) => _selectedASquad.contains(p.id)).toList(),
+          'Team A',
+          _eligibleABowlers,
+        ),
       ),
       teamB: Team(
         id: _teamB!.id,
         name: _teamB!.name,
         shortName: _teamB!.shortName,
-        players: _teamBPlayers
-            .where((p) => _selectedBSquad.contains(p.id))
-            .map((p) => Player(
-                  id: p.id,
-                  name: p.name,
-                  battingStyle: _parseBattingStyle(p.battingStyle),
-                  bowlingStyle: _parseBowlingStyle(p.bowlingStyle),
-                  isEligibleBowler: _eligibleBBowlers.contains(p.id),
-                ))
-            .toList(),
+        players: _matchPlayersWithSafeNames(
+          _teamBPlayers.where((p) => _selectedBSquad.contains(p.id)).toList(),
+          'Team B',
+          _eligibleBBowlers,
+        ),
       ),
       tossWinnerTeamId: _tossWinnerId!,
       tossDecision: _tossDecision,
@@ -724,7 +743,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
         allowConsecutiveOvers: _allowConsecutiveOvers,
         maxOversWasManuallyEdited: _maxOversWasManuallyEdited,
         venueName: _venueController.text.trim(),
-        scheduledAt: engine.state.scheduledAt ?? DateTime.now().millisecondsSinceEpoch,
+        scheduledAt:
+            engine.state.scheduledAt ?? DateTime.now().millisecondsSinceEpoch,
         startedAt: engine.state.startedAt,
         matchTimeZone: engine.state.matchTimeZone,
         tossWinnerTeamId: _tossWinnerId,
@@ -798,7 +818,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
             ),
           if (widget.draftId != null)
             IconButton(
-              icon: const Icon(Icons.delete_outline, color: AppColors.wicketRed),
+              icon:
+                  const Icon(Icons.delete_outline, color: AppColors.wicketRed),
               tooltip: 'Delete Draft',
               onPressed: _confirmAndDeleteDraft,
             ),
@@ -868,8 +889,12 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
       _tossWinnerId != null &&
       (_tossWinnerId == _teamA?.id || _tossWinnerId == _teamB?.id) &&
       (_tossDecision == 'BAT' || _tossDecision == 'BOWL') &&
-      ((_tossCallingTeamId == null && _tossCall == null && _coinResult == null) ||
-          (_tossCallingTeamId != null && _tossCall != null && _coinResult != null));
+      ((_tossCallingTeamId == null &&
+              _tossCall == null &&
+              _coinResult == null) ||
+          (_tossCallingTeamId != null &&
+              _tossCall != null &&
+              _coinResult != null));
 
   Widget _buildStickySetupActions() {
     final blocked = (_currentStep == 0 &&
@@ -1050,8 +1075,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
                     ? _teamA!.id
                     : null,
                 hint: const Text('Choose Team A'),
-                decoration:
-                    const InputDecoration(border: OutlineInputBorder()),
+                decoration: const InputDecoration(border: OutlineInputBorder()),
                 items: teams
                     .where((t) => t.id != _teamB?.id)
                     .map((t) => DropdownMenuItem<String>(
@@ -1097,8 +1121,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
                     ? _teamB!.id
                     : null,
                 hint: const Text('Choose Team B'),
-                decoration:
-                    const InputDecoration(border: OutlineInputBorder()),
+                decoration: const InputDecoration(border: OutlineInputBorder()),
                 items: teams
                     .where((t) => t.id != _teamA?.id)
                     .map((t) => DropdownMenuItem<String>(
@@ -1858,7 +1881,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
               _openerPicker(
                 label: 'Opening striker',
                 value: effectiveStrikerId,
-                players: battingSquad.where((p) => p.id != effectiveNonStrikerId),
+                players:
+                    battingSquad.where((p) => p.id != effectiveNonStrikerId),
                 onChanged: (value) => setState(() => _strikerId = value),
               ),
               const SizedBox(height: 12),
@@ -1889,7 +1913,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     );
   }
 
-  Widget _openerGroup(String role, String team, IconData icon, List<Widget> fields) {
+  Widget _openerGroup(
+      String role, String team, IconData icon, List<Widget> fields) {
     final textTheme = Theme.of(context).textTheme;
     return AppCard(
       elevated: false,
@@ -1903,7 +1928,9 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(role, style: textTheme.labelLarge?.copyWith(color: AppColors.primary)),
+                  Text(role,
+                      style: textTheme.labelLarge
+                          ?.copyWith(color: AppColors.primary)),
                   Text(team, style: textTheme.titleLarge),
                 ],
               ),
@@ -1921,14 +1948,18 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     required String? value,
     required Iterable<PlayersTableData> players,
     required ValueChanged<String?> onChanged,
-  }) => DropdownButtonFormField<String>(
+  }) =>
+      DropdownButtonFormField<String>(
         initialValue: value,
         isExpanded: true,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-        items: players.map((player) => DropdownMenuItem(
-          value: player.id,
-          child: Text(player.name, overflow: TextOverflow.ellipsis),
-        )).toList(),
+        decoration: InputDecoration(
+            labelText: label, border: const OutlineInputBorder()),
+        items: players
+            .map((player) => DropdownMenuItem(
+                  value: player.id,
+                  child: Text(player.name, overflow: TextOverflow.ellipsis),
+                ))
+            .toList(),
         onChanged: onChanged,
       );
 
@@ -1944,11 +1975,9 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
 
     final bowlingSquad = isTeamABatting
         ? _teamBPlayers.where((p) =>
-            _selectedBSquad.contains(p.id) &&
-            _eligibleBBowlers.contains(p.id))
+            _selectedBSquad.contains(p.id) && _eligibleBBowlers.contains(p.id))
         : _teamAPlayers.where((p) =>
-            _selectedASquad.contains(p.id) &&
-            _eligibleABowlers.contains(p.id));
+            _selectedASquad.contains(p.id) && _eligibleABowlers.contains(p.id));
 
     final battingIds = battingSquad.map((p) => p.id).toSet();
     final bowlingIds = bowlingSquad.map((p) => p.id).toSet();
@@ -1970,7 +1999,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     final localizations = MaterialLocalizations.of(context);
     final venue = _venueController.text.trim();
     final date = localizations.formatMediumDate(_matchDate);
-    final time = localizations.formatTimeOfDay(TimeOfDay.fromDateTime(_matchDate));
+    final time =
+        localizations.formatTimeOfDay(TimeOfDay.fromDateTime(_matchDate));
     final tossWinner = _tossWinnerId == _teamA?.id ? _teamA : _teamB;
     final tossChoice = _tossDecision == 'BAT' ? 'bat' : 'bowl';
     final teamABatsFirst = _tossDecision == 'BAT'
@@ -2006,7 +2036,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
             teamABatsFirst: _tossIsReady ? teamABatsFirst : null,
             schedule: '$date · $time',
             venue: venue.isEmpty ? 'Local Field' : venue,
-            format: 'Custom · $_totalOvers overs · $_ballsPerOver balls per over',
+            format:
+                'Custom · $_totalOvers overs · $_ballsPerOver balls per over',
             toss: _tossIsReady
                 ? '${tossWinner?.name} won the toss and chose to $tossChoice.'
                 : null,
@@ -2020,8 +2051,10 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
               children: [
                 Text('Opening lineup', style: textTheme.titleMedium),
                 const SizedBox(height: 8),
-                _ReviewValue('Striker', _playerName(battingPlayers, _strikerId)),
-                _ReviewValue('Non-striker', _playerName(battingPlayers, _nonStrikerId)),
+                _ReviewValue(
+                    'Striker', _playerName(battingPlayers, _strikerId)),
+                _ReviewValue(
+                    'Non-striker', _playerName(battingPlayers, _nonStrikerId)),
                 const Divider(height: 13, color: AppColors.outline),
                 _ReviewValue('Bowler', _playerName(bowlingPlayers, _bowlerId)),
               ],
@@ -2036,7 +2069,8 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
                 key: const ValueKey('review-squads'),
                 leading: const Icon(Icons.groups_outlined),
                 title: const Text('Squads'),
-                subtitle: Text('${teamAPlayers.length} and ${teamBPlayers.length} players'),
+                subtitle: Text(
+                    '${teamAPlayers.length} and ${teamBPlayers.length} players'),
                 shape: const Border(),
                 children: [
                   _ReviewSquadTile(
@@ -2062,15 +2096,19 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
                 shape: const Border(),
                 childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 children: [
-                  _ReviewValue('Consecutive overs', _allowConsecutiveOvers ? 'Allowed' : 'Not allowed'),
+                  _ReviewValue('Consecutive overs',
+                      _allowConsecutiveOvers ? 'Allowed' : 'Not allowed'),
                   _ReviewValue(
                     'Mid-over replacement',
-                    _allowTacticalMidOverReplacement ? 'Tactical changes allowed' : 'Incapacity only',
+                    _allowTacticalMidOverReplacement
+                        ? 'Tactical changes allowed'
+                        : 'Incapacity only',
                   ),
                   if (_bowlerLimitMode == BowlerLimitMode.customPerBowler)
                     for (final player in [...teamAPlayers, ...teamBPlayers])
                       if (_perBowlerMaxOvers.containsKey(player.id))
-                        _ReviewValue(player.name, '${_perBowlerMaxOvers[player.id]} overs'),
+                        _ReviewValue(player.name,
+                            '${_perBowlerMaxOvers[player.id]} overs'),
                 ],
               ),
             ]),
@@ -2171,7 +2209,8 @@ class _MatchReviewBanner extends StatelessWidget {
                 child: Text(
                   'vs',
                   textAlign: TextAlign.center,
-                  style: textTheme.labelMedium?.copyWith(color: AppColors.heroLabel),
+                  style: textTheme.labelMedium
+                      ?.copyWith(color: AppColors.heroLabel),
                 ),
               ),
               Expanded(child: _teamName(context, teamB?.name ?? 'Team B')),
@@ -2182,16 +2221,22 @@ class _MatchReviewBanner extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: _teamRole(batsFirst ? 'Batting first' : 'Bowling first')),
+                Expanded(
+                    child: _teamRole(
+                        batsFirst ? 'Batting first' : 'Bowling first')),
                 const SizedBox(width: 32),
-                Expanded(child: _teamRole(batsFirst ? 'Bowling first' : 'Batting first')),
+                Expanded(
+                    child: _teamRole(
+                        batsFirst ? 'Bowling first' : 'Batting first')),
               ],
             ),
           ],
           const Divider(height: 22, color: Colors.white24),
-          Text(format, style: textTheme.labelLarge?.copyWith(color: Colors.white)),
+          Text(format,
+              style: textTheme.labelLarge?.copyWith(color: Colors.white)),
           const SizedBox(height: 4),
-          Text('$venue · $schedule', style: const TextStyle(color: AppColors.heroLabel)),
+          Text('$venue · $schedule',
+              style: const TextStyle(color: AppColors.heroLabel)),
           if (toss != null) ...[
             const SizedBox(height: 6),
             Text(toss!, style: const TextStyle(color: AppColors.heroLabel)),
@@ -2230,12 +2275,14 @@ class _ReviewValue extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Text(label, style: const TextStyle(color: AppColors.textSecondary)),
+              child: Text(label,
+                  style: const TextStyle(color: AppColors.textSecondary)),
             ),
             const SizedBox(width: 12),
             Expanded(
               flex: 2,
-              child: Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+              child: Text(value,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
           ],
         ),

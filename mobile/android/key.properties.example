@@ -1,0 +1,6 @@
+# Copy this file to key.properties and fill it using your existing Play upload key.
+# Keep key.properties and the keystore outside version control and out of shared logs.
+storeFile=/absolute/path/to/your-upload-key.jks
+storePassword=
+keyAlias=
+keyPassword=

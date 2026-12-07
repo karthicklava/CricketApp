@@ -13,22 +13,64 @@ import '../../core/services/analytics_service.dart';
 class ScorecardScreen extends StatefulWidget {
   final CricketScoringEngine engine;
   final VoidCallback? onResumeScoring;
+  final Future<MatchState?> Function()? onRefreshLive;
 
-  const ScorecardScreen({super.key, required this.engine, this.onResumeScoring});
+  const ScorecardScreen({
+    super.key,
+    required this.engine,
+    this.onResumeScoring,
+    this.onRefreshLive,
+  });
 
   @override
   State<ScorecardScreen> createState() => _ScorecardScreenState();
 }
 
 class _ScorecardScreenState extends State<ScorecardScreen> {
+  late CricketScoringEngine _engine;
+  bool _refreshing = false;
+
   @override
   void initState() {
     super.initState();
+    _engine = widget.engine;
     AnalyticsService.logScorecardViewed(matchId: widget.engine.state.matchId);
   }
+
+  @override
+  void didUpdateWidget(covariant ScorecardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.engine != widget.engine) _engine = widget.engine;
+  }
+
+  Future<void> _refreshLiveScore() async {
+    final refresh = widget.onRefreshLive;
+    if (refresh == null || _refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      final state = await refresh();
+      if (!mounted) return;
+      if (state != null) {
+        setState(() => _engine = CricketScoringEngine(state));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not refresh the live score.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not refresh the live score.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final engine = widget.engine;
+    final engine = _engine;
     final pagePadding = MediaQuery.sizeOf(context).width < 360 ? 8.0 : 16.0;
     final state = engine.state;
     final orderedInnings = [...state.innings]
@@ -46,8 +88,20 @@ class _ScorecardScreenState extends State<ScorecardScreen> {
             onPressed: () => _leaveScorecard(context, state),
           ),
           title: Text('${state.teamA.shortName} vs ${state.teamB.shortName}',
-            overflow: TextOverflow.ellipsis),
+              overflow: TextOverflow.ellipsis),
           actions: [
+            if (widget.onRefreshLive != null)
+              IconButton(
+                tooltip: 'Refresh live score',
+                onPressed: _refreshing ? null : _refreshLiveScore,
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded),
+              ),
             if (widget.onResumeScoring != null)
               TextButton(
                 onPressed: widget.onResumeScoring,
@@ -104,6 +158,8 @@ class _ScorecardScreenState extends State<ScorecardScreen> {
         state.status == MatchStatus.noResult;
     if (terminal) {
       context.go('/matches/history/${state.matchId}');
+    } else if (widget.onRefreshLive != null) {
+      context.go('/matches');
     } else {
       context.go('/matches/${state.matchId}/scoring', extra: state);
     }

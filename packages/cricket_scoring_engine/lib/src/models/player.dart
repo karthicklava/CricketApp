@@ -98,9 +98,9 @@ class Player {
     this.addedToPermanentTeam = false,
   });
 
-  Player copyWith({bool? isAvailable}) => Player(
+  Player copyWith({String? name, bool? isAvailable}) => Player(
         id: id,
-        name: name,
+        name: name ?? this.name,
         battingStyle: battingStyle,
         bowlingStyle: bowlingStyle,
         phoneNumber: phoneNumber,

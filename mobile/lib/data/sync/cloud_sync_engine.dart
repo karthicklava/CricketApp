@@ -23,11 +23,15 @@ class CloudSyncEngine {
   /// the worker after launch; it never invents operations from memory.
   void replaceQueueFromDurableStore(List<SyncQueueItem> items) {
     if (_isSyncing) return;
-    final volatileOnly = _inMemoryQueue.where((existing) => existing.id < 0 && !items.any(
-          (durable) =>
-              durable.entityType == existing.entityType &&
-              durable.entityId == existing.entityId,
-        )).toList();
+    final volatileOnly = _inMemoryQueue
+        .where((existing) =>
+            existing.id < 0 &&
+            !items.any(
+              (durable) =>
+                  durable.entityType == existing.entityType &&
+                  durable.entityId == existing.entityId,
+            ))
+        .toList();
     _inMemoryQueue
       ..clear()
       ..addAll(items)
@@ -38,6 +42,16 @@ class CloudSyncEngine {
 
   /// Single-flight lock check
   bool get isSyncing => _isSyncing;
+
+  void blockQueueItem(int id, {String reason = 'privacy_local_only'}) {
+    final index = _inMemoryQueue.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    _inMemoryQueue[index] = _inMemoryQueue[index].copyWith(
+      status: 'blocked',
+      lastError: reason,
+    );
+  }
+
   bool get needsAnotherPass => _needsAnotherPass;
 
   void _cancelRetryTimer({required String reason}) {
@@ -89,7 +103,8 @@ class CloudSyncEngine {
       }
     }
     if (count > 0) {
-      debugPrint('[TurfScore][SYNC][RETRIES_ACCELERATED] reason=$reason count=$count');
+      debugPrint(
+          '[TurfScore][SYNC][RETRIES_ACCELERATED] reason=$reason count=$count');
     }
   }
 
@@ -98,10 +113,12 @@ class CloudSyncEngine {
     final total = _inMemoryQueue.length;
     final pending = _inMemoryQueue.where((i) => i.status == 'pending').length;
     final syncing = _inMemoryQueue.where((i) => i.status == 'syncing').length;
-    final retryPending = _inMemoryQueue.where((i) => i.status == 'retry_pending').length;
+    final retryPending =
+        _inMemoryQueue.where((i) => i.status == 'retry_pending').length;
     final synced = _inMemoryQueue.where((i) => i.status == 'synced').length;
     final blocked = _inMemoryQueue.where((i) => i.status == 'blocked').length;
-    final permanentFailure = _inMemoryQueue.where((i) => i.status == 'permanent_failure').length;
+    final permanentFailure =
+        _inMemoryQueue.where((i) => i.status == 'permanent_failure').length;
 
     debugPrint('''[TurfScore][QUEUE][STATE]
 total=$total
@@ -167,7 +184,8 @@ needsAnotherPass=true''');
       final item = _inMemoryQueue[idx];
       if (item.status == 'pending' || item.status == 'retry_pending') {
         _inMemoryQueue.removeAt(idx);
-        debugPrint('[TurfScore:SyncEngine] Undo: Removed unsynced delivery $deliveryId from queue.');
+        debugPrint(
+            '[TurfScore:SyncEngine] Undo: Removed unsynced delivery $deliveryId from queue.');
         return;
       } else {
         _inMemoryQueue[idx] = item.copyWith(
@@ -175,7 +193,8 @@ needsAnotherPass=true''');
           payloadJson: '{"id": "$deliveryId", "is_deleted": true}',
           status: 'pending',
         );
-        debugPrint('[TurfScore:SyncEngine] Undo: Queued cloud DELETE tombstone for synced delivery $deliveryId.');
+        debugPrint(
+            '[TurfScore:SyncEngine] Undo: Queued cloud DELETE tombstone for synced delivery $deliveryId.');
         return;
       }
     }
@@ -187,7 +206,8 @@ needsAnotherPass=true''');
       matchId: '',
       payloadJson: '{"id": "$deliveryId", "is_deleted": true}',
     );
-    debugPrint('[TurfScore:SyncEngine] Undo: Queued cloud DELETE tombstone for delivery $deliveryId.');
+    debugPrint(
+        '[TurfScore:SyncEngine] Undo: Queued cloud DELETE tombstone for delivery $deliveryId.');
   }
 
   /// Evaluates whether a queue item is actionable at the current timestamp
@@ -200,7 +220,8 @@ needsAnotherPass=true''');
     }
 
     // Wait for the match's undo operations, including those in backoff.
-    if (item.entityType == 'delivery' && item.operation != 'delete' &&
+    if (item.entityType == 'delivery' &&
+        item.operation != 'delete' &&
         _inMemoryQueue.any((other) =>
             other.entityType == 'delivery' &&
             other.operation == 'delete' &&
@@ -225,7 +246,8 @@ needsAnotherPass=true''');
           payloadJson: '',
           createdAt: 0,
           updatedAt: 0,
-          status: 'synced', // Assume synced on remote if parent not in local queue
+          status:
+              'synced', // Assume synced on remote if parent not in local queue
         ),
       );
 
@@ -234,7 +256,8 @@ needsAnotherPass=true''');
         if (idx >= 0) {
           _inMemoryQueue[idx] = item.copyWith(
             status: 'blocked',
-            lastError: 'Parent entity ${item.dependencyEntityId} failed or is blocked.',
+            lastError:
+                'Parent entity ${item.dependencyEntityId} failed or is blocked.',
           );
         }
         return false;
@@ -278,7 +301,8 @@ reason=offline''');
       _stateController.add(_state);
     }
 
-    debugPrint('[TurfScore][SYNC][WORKER_START] reason=${reason ?? "manual_or_queue"}');
+    debugPrint(
+        '[TurfScore][SYNC][WORKER_START] reason=${reason ?? "manual_or_queue"}');
 
     int passNumber = 0;
 
@@ -291,19 +315,21 @@ reason=offline''');
         final allPending = _inMemoryQueue.where((i) => i.isPending).toList();
 
         for (final item in allPending) {
-          if (item.status == 'retry_pending' && item.nextRetryAt != null && item.nextRetryAt! <= now) {
-            debugPrint('[TurfScore][SYNC][RETRY_ELIGIBLE] entityType=${item.entityType} entityId=${item.entityId} nextRetryAt=${item.nextRetryAt} now=$now');
+          if (item.status == 'retry_pending' &&
+              item.nextRetryAt != null &&
+              item.nextRetryAt! <= now) {
+            debugPrint(
+                '[TurfScore][SYNC][RETRY_ELIGIBLE] entityType=${item.entityType} entityId=${item.entityId} nextRetryAt=${item.nextRetryAt} now=$now');
           }
         }
 
-        final actionableItems = allPending
-            .where((item) => _isItemActionable(item, now))
-            .toList()
-          ..sort((a, b) {
-            final p = a.priority.compareTo(b.priority);
-            if (p != 0) return p;
-            return a.createdAt.compareTo(b.createdAt);
-          });
+        final actionableItems =
+            allPending.where((item) => _isItemActionable(item, now)).toList()
+              ..sort((a, b) {
+                final p = a.priority.compareTo(b.priority);
+                if (p != 0) return p;
+                return a.createdAt.compareTo(b.createdAt);
+              });
 
         debugPrint('''[TurfScore][SYNC][PASS]
 pass=$passNumber
@@ -313,7 +339,8 @@ pending=${allPending.length}''');
 
         if (actionableItems.isNotEmpty) {
           for (final item in actionableItems) {
-            final currentIdx = _inMemoryQueue.indexWhere((i) => i.id == item.id);
+            final currentIdx =
+                _inMemoryQueue.indexWhere((i) => i.id == item.id);
             if (currentIdx < 0 || !_inMemoryQueue[currentIdx].isPending) {
               continue;
             }
@@ -341,7 +368,8 @@ pending=${allPending.length}''');
               if (parent.status == 'blocked' || parent.isPermanentFailure) {
                 _inMemoryQueue[currentIdx] = item.copyWith(
                   status: 'blocked',
-                  lastError: 'Parent entity ${item.dependencyEntityId} failed or is blocked.',
+                  lastError:
+                      'Parent entity ${item.dependencyEntityId} failed or is blocked.',
                 );
                 continue;
               }
@@ -357,12 +385,14 @@ pending=${allPending.length}''');
               lastAttemptAt: now,
             );
 
-            debugPrint('[TurfScore][SYNC][ITEM_BEGIN] entityType=${item.entityType} entityId=${item.entityId}');
+            debugPrint(
+                '[TurfScore][SYNC][ITEM_BEGIN] entityType=${item.entityType} entityId=${item.entityId}');
             final itemStopwatch = Stopwatch()..start();
 
             try {
               final success = await syncItemHandler(item);
-              final updatedIdx = _inMemoryQueue.indexWhere((i) => i.id == item.id);
+              final updatedIdx =
+                  _inMemoryQueue.indexWhere((i) => i.id == item.id);
               if (updatedIdx >= 0) {
                 final current = _inMemoryQueue[updatedIdx];
                 // An undo may have replaced this operation while its HTTP
@@ -370,9 +400,14 @@ pending=${allPending.length}''');
                 // a newer tombstone back into a synced create.
                 if (current.operation != item.operation ||
                     current.payloadJson != item.payloadJson) {
-                  debugPrint('[TurfScore][SYNC][ACK_SUPERSEDED] entityType=${item.entityType} entityId=${item.entityId} completedOperation=${item.operation} currentOperation=${current.operation}');
+                  debugPrint(
+                      '[TurfScore][SYNC][ACK_SUPERSEDED] entityType=${item.entityType} entityId=${item.entityId} completedOperation=${item.operation} currentOperation=${current.operation}');
                   continue;
                 }
+                // A sync handler can block an operation after its final local
+                // privacy check. Preserve that terminal state instead of
+                // acknowledging the item as synced.
+                if (current.status == 'blocked') continue;
                 if (success) {
                   _inMemoryQueue[updatedIdx] = item.copyWith(
                     status: 'synced',
@@ -389,10 +424,12 @@ pending=${allPending.length}''');
                   );
                 }
                 itemStopwatch.stop();
-                debugPrint('[TurfScore][SYNC][ITEM_END] entityType=${item.entityType} entityId=${item.entityId} status=${_inMemoryQueue[updatedIdx].status} elapsedMs=${itemStopwatch.elapsedMilliseconds}');
+                debugPrint(
+                    '[TurfScore][SYNC][ITEM_END] entityType=${item.entityType} entityId=${item.entityId} status=${_inMemoryQueue[updatedIdx].status} elapsedMs=${itemStopwatch.elapsedMilliseconds}');
               }
             } catch (e) {
-              final updatedIdx = _inMemoryQueue.indexWhere((i) => i.id == item.id);
+              final updatedIdx =
+                  _inMemoryQueue.indexWhere((i) => i.id == item.id);
               if (updatedIdx >= 0) {
                 final current = _inMemoryQueue[updatedIdx];
                 if (current.operation != item.operation ||
@@ -411,26 +448,28 @@ pending=${allPending.length}''');
                     errLower.contains('handshake') ||
                     errLower.contains('os error');
 
-                final isPermanent = !isNetwork && (
-                    errLower.contains('400') ||
-                    errLower.contains('validation') ||
-                    errLower.contains('22p02') ||
-                    errLower.contains('23502') ||
-                    // A different delivery at an active event position is a
-                    // reconciliation conflict, never a retryable outage.
-                    errLower.contains('23505') ||
-                    errLower.contains('23514') ||
-                    errLower.contains('22000')
-                );
+                final isPermanent = !isNetwork &&
+                    (errLower.contains('400') ||
+                        errLower.contains('validation') ||
+                        errLower.contains('22p02') ||
+                        errLower.contains('23502') ||
+                        // A different delivery at an active event position is a
+                        // reconciliation conflict, never a retryable outage.
+                        errLower.contains('23505') ||
+                        errLower.contains('23514') ||
+                        errLower.contains('22000'));
 
                 _inMemoryQueue[updatedIdx] = item.copyWith(
                   attempts: item.attempts + 1,
                   status: isPermanent ? 'permanent_failure' : 'retry_pending',
-                  nextRetryAt: isPermanent ? null : now + _calculateBackoffMs(item.attempts + 1),
+                  nextRetryAt: isPermanent
+                      ? null
+                      : now + _calculateBackoffMs(item.attempts + 1),
                   lastError: errorStr,
                 );
                 itemStopwatch.stop();
-                debugPrint('[TurfScore][SYNC][ITEM_END] entityType=${item.entityType} entityId=${item.entityId} status=${_inMemoryQueue[updatedIdx].status} elapsedMs=${itemStopwatch.elapsedMilliseconds}');
+                debugPrint(
+                    '[TurfScore][SYNC][ITEM_END] entityType=${item.entityType} entityId=${item.entityId} status=${_inMemoryQueue[updatedIdx].status} elapsedMs=${itemStopwatch.elapsedMilliseconds}');
               }
             }
           }
@@ -438,8 +477,10 @@ pending=${allPending.length}''');
 
         // Post-pass check: are there remaining actionable items or was another pass requested?
         final remainingNow = DateTime.now().millisecondsSinceEpoch;
-        final remainingPending = _inMemoryQueue.where((i) => i.isPending).toList();
-        final hasMoreActionable = remainingPending.any((i) => _isItemActionable(i, remainingNow));
+        final remainingPending =
+            _inMemoryQueue.where((i) => i.isPending).toList();
+        final hasMoreActionable =
+            remainingPending.any((i) => _isItemActionable(i, remainingNow));
 
         if (hasMoreActionable || _needsAnotherPass) {
           continue;
@@ -447,7 +488,8 @@ pending=${allPending.length}''');
 
         // No immediate actionable items. Check if any items are waiting on future retry backoff.
         final futureRetries = remainingPending
-            .where((i) => i.nextRetryAt != null && i.nextRetryAt! > remainingNow)
+            .where(
+                (i) => i.nextRetryAt != null && i.nextRetryAt! > remainingNow)
             .map((i) => i.nextRetryAt!)
             .toList();
 
@@ -456,11 +498,15 @@ pending=${allPending.length}''');
           final earliestWakeup = futureRetries.first;
           final delayMs = (earliestWakeup - remainingNow).clamp(100, 300000);
           _cancelRetryTimer(reason: 'rescheduling_retry_timer');
-          debugPrint('[TurfScore][SYNC][RETRY_TIMER_CREATED] delayMs=$delayMs nextWakeupAt=$earliestWakeup retryItems=${futureRetries.length}');
-          debugPrint('[TurfScore][SYNC][RETRY_SCHEDULED] delayMs=$delayMs nextWakeupInSec=${delayMs ~/ 1000} waitingItems=${futureRetries.length}');
+          debugPrint(
+              '[TurfScore][SYNC][RETRY_TIMER_CREATED] delayMs=$delayMs nextWakeupAt=$earliestWakeup retryItems=${futureRetries.length}');
+          debugPrint(
+              '[TurfScore][SYNC][RETRY_SCHEDULED] delayMs=$delayMs nextWakeupInSec=${delayMs ~/ 1000} waitingItems=${futureRetries.length}');
           _retryTimer = Timer(Duration(milliseconds: delayMs), () {
-            debugPrint('[TurfScore][SYNC][RETRY_WAKEUP] reason=retry_timer_fired timestamp=${DateTime.now().millisecondsSinceEpoch}');
-            debugPrint('[TurfScore][SYNC][RETRY_WAKEUP_TRIGGER] triggered=true');
+            debugPrint(
+                '[TurfScore][SYNC][RETRY_WAKEUP] reason=retry_timer_fired timestamp=${DateTime.now().millisecondsSinceEpoch}');
+            debugPrint(
+                '[TurfScore][SYNC][RETRY_WAKEUP_TRIGGER] triggered=true');
             onRetryWakeup?.call(reason: 'retry_wakeup');
           });
         }
@@ -480,12 +526,15 @@ pending=${allPending.length}''');
       _isSyncing = false;
       final total = _inMemoryQueue.length;
       final pending = _inMemoryQueue.where((i) => i.status == 'pending').length;
-      final retryPending = _inMemoryQueue.where((i) => i.status == 'retry_pending').length;
+      final retryPending =
+          _inMemoryQueue.where((i) => i.status == 'retry_pending').length;
       final blocked = _inMemoryQueue.where((i) => i.status == 'blocked').length;
-      final permanentFailure = _inMemoryQueue.where((i) => i.status == 'permanent_failure').length;
+      final permanentFailure =
+          _inMemoryQueue.where((i) => i.status == 'permanent_failure').length;
       final retryTimerActive = _retryTimer != null && _retryTimer!.isActive;
 
-      debugPrint('[TurfScore][SYNC][WORKER_IDLE] total=$total pending=$pending retryPending=$retryPending blocked=$blocked permanentFailure=$permanentFailure retryTimerActive=$retryTimerActive needsAnotherPass=$_needsAnotherPass');
+      debugPrint(
+          '[TurfScore][SYNC][WORKER_IDLE] total=$total pending=$pending retryPending=$retryPending blocked=$blocked permanentFailure=$permanentFailure retryTimerActive=$retryTimerActive needsAnotherPass=$_needsAnotherPass');
       logQueueState();
 
       if (_needsAnotherPass) {
