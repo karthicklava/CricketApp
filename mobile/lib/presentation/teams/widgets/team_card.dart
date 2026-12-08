@@ -159,10 +159,10 @@ class TeamCard extends StatelessWidget {
                                   ),
                                 ),
                                 TextSpan(
-                                  text: PlayerIdentityPrivacy.isCloudEligible(
+                                  text: PlayerIdentityPrivacy.isKnownMinor(
                                           captain.identityPrivacy)
-                                      ? captain.name
-                                      : 'Private Player',
+                                      ? 'Private Player'
+                                      : captain.name,
                                   style: const TextStyle(
                                     fontSize: 12,
                                     color: Color(0xFF374151),

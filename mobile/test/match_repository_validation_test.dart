@@ -57,6 +57,7 @@ void main() {
         PlayersTableCompanion.insert(
           id: entry.$2,
           name: entry.$2,
+          identityPrivacy: Value(entry.$2 == 'a2' ? 'known_minor' : 'unknown'),
           createdAt: 1,
         ),
       );
@@ -83,6 +84,16 @@ void main() {
     expect(saved.status, 'live');
     expect(saved.teamAWicketkeeperId, 'a2');
     expect(saved.teamBWicketkeeperId, 'b2');
+    expect(saved.privacyLocalOnly, isTrue);
+    final squad = await database.getMatchSquadMembers('match');
+    expect(
+      squad.singleWhere((member) => member.playerId == 'a1').playerNameSnapshot,
+      'a1',
+    );
+    expect(
+      squad.singleWhere((member) => member.playerId == 'a2').playerNameSnapshot,
+      'Team A Player 1',
+    );
   });
 
   test('saving the same draft ID updates instead of duplicating', () async {

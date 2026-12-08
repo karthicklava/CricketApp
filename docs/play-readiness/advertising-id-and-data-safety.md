@@ -22,7 +22,7 @@ Both previous builds merged the following ad-related permissions from `com.googl
   - `google_analytics_default_allow_ad_personalization_signals = false`
   - `google_analytics_default_allow_ad_storage = false`
   - `google_analytics_default_allow_ad_user_data = false`
-  - `firebase_analytics_collection_enabled = false` (resolved at Gradle build time from `--dart-define=ENABLE_ANALYTICS=...`, defaulting to `true`)
+  - `firebase_analytics_collection_enabled = false` by default (resolved at Gradle build time from `--dart-define=ENABLE_ANALYTICS=...`; the default is `false`)
 - Retained functional permissions:
   - `android.permission.INTERNET`
   - `android.permission.ACCESS_NETWORK_STATE`
@@ -74,8 +74,8 @@ See [current worksheet](data-safety.md) for release settings.
 
 ## Audience and privacy release checks
 
-Adult-focused scoring with supervised offline participation where permitted. If intentionally serving teenagers select 13–15, 16–17 and 18+ in Play Console, leave Restrict minor access off and assess Families for child audiences in each country. Do not target younger groups without separate review. Answer IARC from actual content and sharing. No ads. Confirm Advertising ID absence on the signed artifact.
+Adult-focused cricket scoring with guest access. No DOB is collected and age is not independently verified through normal scoring. Keep the Play target-audience declaration aligned with the real intended audience; complete content rating separately. If children are selected as a target group, Families Policy requirements apply and require a separate release review. No ads. Confirm Advertising ID absence on the signed artifact.
 
-No DOB collection or independent age verification. The current local safeguard defaults new player entries to youth or age unknown, stores neutral labels for those entries, and excludes affected teams and matches from authenticated guest backup. Adult classification is a scorer's declaration, not verified age or parental consent. Supervision and notification permission do not establish parental consent. Before launch, audit SDK traffic on upgrade and cold start, old tokens, local exports, historical rosters, phone matching and direct backend writes. Existing cloud records are not rewritten by this safeguard. Verify applicable consent or exemptions before identifiable child processing, including Indian DPDP section 9 and the applicable commencement dates for the Act and Rules.
+No DOB collection or independent age verification. Normal player entries accept names and optional mobile and jersey numbers without mandatory age classification; age-unknown entries may be backed up when the authenticated scorer chooses backup. The UI asks scorers to have permission and a lawful basis before entering another person’s data. A known-minor option prevents direct identifying details from being saved and holds that match locally; TurfScore has no verifiable guardian-consent flow. This is a client safeguard, not proof of age or consent. Existing locally restricted matches stay blocked pending review; cloud history is not rewritten. Before launch, audit SDK traffic on upgrade and cold start, old tokens, local exports, historical rosters, phone matching and direct backend writes. Verify applicable consent or exemptions before identifiable child processing, including Indian DPDP section 9 and the applicable commencement dates for the Act and Rules.
 
 Sources: [Play audience](https://support.google.com/googleplay/android-developer/answer/9867159), [Families](https://support.google.com/googleplay/android-developer/answer/9893335), [Firebase disclosures](https://firebase.google.com/docs/android/play-data-disclosure), [DPDP Rules](https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf).

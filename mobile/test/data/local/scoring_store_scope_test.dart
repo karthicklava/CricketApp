@@ -24,6 +24,32 @@ class _TestAuthService implements AuthService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('claimed guest stores rotate and retries remain owner specific', () async {
+    SharedPreferences.setMockInitialValues({
+      'guest_backup_owner_local': 'old',
+      'guest_backup_requested_old': true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    Future<ScoringStoreScope> open() => ScoringStoreScope.initialize(
+        prefs, cachedOwner: null, hadAuthenticatedSession: false);
+    final stores = await open();
+    expect(await stores.requestBackup('new'), isFalse);
+    await stores.prepareGuest();
+    final fresh = stores.activeGuest;
+    expect(fresh, isNot(ScoringStoreScope.guest));
+    final restarted = await open();
+    await restarted.prepareGuest();
+    expect(restarted.activeGuest, fresh);
+    expect(await restarted.requestBackup('new'), isTrue);
+    await restarted.prepareGuest();
+    expect(restarted.activeGuest, isNot(fresh));
+    expect(restarted.pendingBackups('old').values, ['guest']);
+    expect(restarted.pendingBackups('new').values, [fresh]);
+    expect(restarted.pendingBackups('other'), isEmpty);
+    expect(await restarted.requestBackup('new'), isTrue);
+    expect(restarted.pendingBackups('new').length, 2);
+  });
+
   test('an in-place upgrade preserves the original account queue across switches',
       () async {
     final directory = await Directory.systemTemp.createTemp('turfscore-stores-');

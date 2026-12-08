@@ -10,6 +10,7 @@ class LatePlayerSelection {
   final LatePlayerSource source;
   final String? existingPlayerId;
   final String name;
+  final String? phone;
   final String? jerseyNumber;
   final String role;
   final BattingStyle battingStyle;
@@ -30,7 +31,8 @@ class LatePlayerSelection {
     required this.isEligibleBowler,
     required this.isWicketKeeper,
     required this.addPermanently,
-    this.identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown,
+    this.phone,
+    this.identityPrivacy = PlayerIdentityPrivacy.standard,
   });
 }
 
@@ -77,6 +79,7 @@ class LatePlayerBottomSheet extends StatefulWidget {
 class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
+  final _phone = TextEditingController();
   final _jersey = TextEditingController();
   LatePlayerSource _source = LatePlayerSource.existing;
   ExistingPlayerOption? _existing;
@@ -84,7 +87,7 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
   bool _eligibleBowler = true;
   bool _wicketKeeper = false;
   bool _permanent = true;
-  String _identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown;
+  String _identityPrivacy = PlayerIdentityPrivacy.standard;
 
   @override
   void initState() {
@@ -96,6 +99,7 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
   @override
   void dispose() {
     _name.dispose();
+    _phone.dispose();
     _jersey.dispose();
     super.dispose();
   }
@@ -121,16 +125,20 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
       );
       return;
     }
-    if (_identityPrivacy == PlayerIdentityPrivacy.adult &&
+    if (PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy) &&
         !_formKey.currentState!.validate()) return;
     Navigator.pop(
       context,
       LatePlayerSelection(
         source: _source,
-        name: _identityPrivacy == PlayerIdentityPrivacy.adult
+        name: PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy)
             ? _name.text.trim()
             : '',
-        jerseyNumber: _identityPrivacy == PlayerIdentityPrivacy.adult &&
+        phone: PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy) &&
+                _phone.text.trim().isNotEmpty
+            ? _phone.text.trim()
+            : null,
+        jerseyNumber: PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy) &&
                 _jersey.text.trim().isNotEmpty
             ? _jersey.text.trim()
             : null,
@@ -207,29 +215,19 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
                     onChanged: (value) => setState(() => _existing = value),
                   )
                 else ...[
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(
-                        value: PlayerIdentityPrivacy.adult,
-                        label: Text('Adult 18+'),
-                      ),
-                      ButtonSegment(
-                        value: PlayerIdentityPrivacy.youthOrUnknown,
-                        label: Text('Youth / unsure'),
-                      ),
-                    ],
-                    selected: {_identityPrivacy},
-                    onSelectionChanged: (value) => setState(() {
-                      _identityPrivacy = value.first;
-                      if (_identityPrivacy != PlayerIdentityPrivacy.adult) {
-                        _name.clear();
-                        _jersey.clear();
-                      }
-                    }),
-                  ),
-                  if (_identityPrivacy == PlayerIdentityPrivacy.adult) ...[
+                  if (PlayerIdentityPrivacy.isKnownMinor(_identityPrivacy)) ...[
                     const Text(
-                        'Select Adult 18+ only when you know the player is an adult.'),
+                      'This player is marked as a known minor. Identifying details are not saved, and this match is kept private until a verified guardian-consent flow is available.',
+                    ),
+                  ] else if (!PlayerIdentityPrivacy.isCloudEligible(
+                      _identityPrivacy)) ...[
+                    const Text(
+                      'This existing player record was previously kept private and remains excluded from cloud backup until reviewed.',
+                    ),
+                  ] else ...[
+                    const Text(
+                      'Get permission before adding someone’s details. For a minor, select the option below before entering any personal information. Avoid identifying them in team or match names.',
+                    ),
                     TextFormField(
                       controller: _name,
                       autofocus: true,
@@ -241,13 +239,37 @@ class _LatePlayerBottomSheetState extends State<LatePlayerBottomSheet> {
                               : null,
                     ),
                     TextFormField(
+                      controller: _phone,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                          labelText: 'Mobile number (optional)'),
+                    ),
+                    TextFormField(
                       controller: _jersey,
                       decoration:
                           const InputDecoration(labelText: 'Jersey number'),
                     ),
-                  ] else
-                    const Text(
-                        'No name, phone number, or jersey number is saved. This match will stay on this device and use a neutral player label.'),
+                  ],
+                  if (_source == LatePlayerSource.create)
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      value:
+                          PlayerIdentityPrivacy.isKnownMinor(_identityPrivacy),
+                      title: const Text('This is a known minor'),
+                      subtitle: const Text(
+                        'Use a neutral local identity; do not enter a name or phone.',
+                      ),
+                      onChanged: (isMinor) => setState(() {
+                        _identityPrivacy = isMinor
+                            ? PlayerIdentityPrivacy.knownMinor
+                            : PlayerIdentityPrivacy.standard;
+                        if (isMinor) {
+                          _name.clear();
+                          _phone.clear();
+                          _jersey.clear();
+                        }
+                      }),
+                    ),
                   DropdownButtonFormField<String>(
                     initialValue: _role,
                     decoration: const InputDecoration(labelText: 'Role'),

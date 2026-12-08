@@ -39,18 +39,16 @@ final syncManagerProvider = Provider<SyncManager>((ref) {
   return manager;
 });
 
-final guestBackupServiceProvider = Provider<GuestBackupService>((ref) {
+final guestBackupServiceProvider = Provider.autoDispose.family<GuestBackupService, String>((ref, scope) {
   final db = ref.watch(databaseProvider);
   final syncManager = ref.watch(syncManagerProvider);
   final stores = ref.watch(scoringStoreScopeProvider);
   if (stores == null) return GuestBackupService(db, syncManager);
-  final owner =
-      ref.watch(sharedPrefsProvider).getString(stores.guestBackupOwnerKey);
   final uid = ref.watch(authNotifierProvider.select((state) => state.user?.id));
-  final source = owner != null && owner == uid
-      ? stores.databaseFor(ScoringStoreScope.guest)
-      : db;
-  return GuestBackupService(source, syncManager, null, db);
+  if (uid == null || !stores.pendingBackups(uid).containsValue(scope)) {
+    throw StateError('Guest backup owner mismatch');
+  }
+  return GuestBackupService(stores.databaseFor(scope), syncManager, null, db);
 });
 
 class DiscoveredGuestData {
@@ -417,6 +415,7 @@ class GuestBackupService {
           'id': p.id,
           'display_name': p.name,
           'phone_normalized': playerPhone,
+          'identity_privacy': p.identityPrivacy,
           'role': p.role,
           'batting_style': p.battingStyle,
           'bowling_style': p.bowlingStyle,
@@ -836,7 +835,7 @@ class GuestBackupService {
     final queue = backupQueue;
     final queuedIds = queue == null
         ? <int>[]
-        : await queue.stageGuestBackupOperations(operations);
+        : await queue.stageGuestBackupOperations(operations, players: discovered.players);
     try {
       await _syncManager.triggerSync(reason: 'guest_backup_enqueued');
       if (queue == null) {

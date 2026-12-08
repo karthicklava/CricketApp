@@ -112,6 +112,22 @@ class SyncManager {
       if (_storeOwnerUid != null)
         await _db.repairLegacyGuestMatchBackupPayloads();
       rows = await _db.getSyncQueueItemsForRecovery();
+      for (final row in rows) {
+        if (row.entityType != 'player' || row.status != 'blocked' ||
+            row.errorMessage != 'privacy_local_only') continue;
+        final data = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (data['_guest_backup'] != true || data['id'] != row.entityId) continue;
+        final player = await _db.getPlayerById(row.entityId);
+        if (player == null || player.identityPrivacy != data['identity_privacy']) continue;
+        if (!await _db.isCloudOperationPrivacyBlocked(
+            entityType: row.entityType, entityId: row.entityId,
+            matchId: row.matchId, payload: data)) {
+          await _db.updateSyncItemStatus(row.id, 'pending');
+        }
+      }
+      if (rows.any((r) => r.entityType == 'player' && r.status == 'blocked')) {
+        rows = await _db.getSyncQueueItemsForRecovery();
+      }
     } catch (error) {
       // A disposed database during application/test teardown is not a sync
       // failure and must not create an unhandled background future.

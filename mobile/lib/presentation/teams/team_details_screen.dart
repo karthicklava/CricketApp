@@ -48,18 +48,18 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
         _players = sortPlayerItemsByName(
           players,
           nameOf: (player) =>
-              PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
-                  ? player.name
-                  : 'Private Player',
+              PlayerIdentityPrivacy.isKnownMinor(player.identityPrivacy)
+                  ? 'Private Player'
+                  : player.name,
           idOf: (player) => player.id,
           jerseyNumberOf: (player) => player.jerseyNumber,
         );
         _removedPlayers = sortPlayerItemsByName(
           removedPlayers,
           nameOf: (player) =>
-              PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
-                  ? player.name
-                  : 'Private Player',
+              PlayerIdentityPrivacy.isKnownMinor(player.identityPrivacy)
+                  ? 'Private Player'
+                  : player.name,
           idOf: (player) => player.id,
           jerseyNumberOf: (player) => player.jerseyNumber,
         );
@@ -111,9 +111,9 @@ class _TeamDetailsScreenState extends ConsumerState<TeamDetailsScreen> {
   }
 
   String _displayName(PlayersTableData player) =>
-      PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
-          ? player.name
-          : 'Private Player';
+      PlayerIdentityPrivacy.isKnownMinor(player.identityPrivacy)
+          ? 'Private Player'
+          : player.name;
 
   @override
   Widget build(BuildContext context) {

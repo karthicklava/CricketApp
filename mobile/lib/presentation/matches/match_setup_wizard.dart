@@ -580,7 +580,7 @@ class _MatchSetupWizardState extends ConsumerState<MatchSetupWizard> {
     var privateIndex = 0;
     return players.map((player) {
       final privateIdentity =
-          !PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy);
+          PlayerIdentityPrivacy.isKnownMinor(player.identityPrivacy);
       final safeName = privateIdentity
           ? PlayerIdentityPrivacy.matchLabel(teamLabel, ++privateIndex)
           : player.name;

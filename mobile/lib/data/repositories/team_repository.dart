@@ -172,15 +172,16 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     required String bowlingStyle,
     String? jerseyNumber,
     String? phone,
-    String identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown,
+    String identityPrivacy = PlayerIdentityPrivacy.standard,
     bool isCaptain = false,
     bool isWicketKeeper = false,
   }) async {
     final playerId = _uuid.v4();
-    final isAdult = PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
+    final isCloudEligible =
+        PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
     await _db.createPlayer(PlayersTableCompanion(
       id: Value(playerId),
-      name: Value(isAdult
+      name: Value(isCloudEligible
           ? name.trim()
           : PlayerIdentityPrivacy.localLabel(
               DateTime.now().microsecondsSinceEpoch % 100000)),
@@ -188,8 +189,8 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       role: Value(role),
       battingStyle: Value(battingStyle),
       bowlingStyle: Value(bowlingStyle),
-      jerseyNumber: Value(isAdult ? jerseyNumber?.trim() : null),
-      phone: Value(isAdult ? phone?.trim() : null),
+      jerseyNumber: Value(isCloudEligible ? jerseyNumber?.trim() : null),
+      phone: Value(isCloudEligible ? phone?.trim() : null),
       isCaptain: Value(isCaptain),
       isWicketKeeper: Value(isWicketKeeper),
       createdAt: Value(DateTime.now().millisecondsSinceEpoch),
@@ -212,7 +213,7 @@ profileId=${fbUser?.uid ?? 'guest'}''');
 
     AnalyticsService.logPlayerAdded(role: role);
 
-    if (fbUser != null && _syncManager != null && isAdult) {
+    if (fbUser != null && _syncManager != null && isCloudEligible) {
       final profileId = await SupabaseService.resolveCurrentProfileId();
       final normalizedPhone = PhoneNumberUtil.normalizeOptional(phone);
 
@@ -220,6 +221,7 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         'id': playerId,
         'display_name': name.trim(),
         'phone_normalized': normalizedPhone,
+        'identity_privacy': identityPrivacy,
         'role': role,
         'batting_style': battingStyle,
         'bowling_style': bowlingStyle,
@@ -505,11 +507,12 @@ profileId=${fbUser?.uid ?? 'guest'}''');
     required String battingStyle,
     required String bowlingStyle,
     String? jerseyNumber,
+    String? phone,
     bool addToPermanentTeam = true,
     required String teamId,
     bool isWicketKeeper = false,
     required String matchId,
-    String identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown,
+    String identityPrivacy = PlayerIdentityPrivacy.standard,
   }) async {
     final roster = await _db.getTeamPlayers(teamId);
     final normalizedName = name.trim().toLowerCase();
@@ -524,8 +527,9 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       throw StateError('Jersey number $normalizedJersey is already in use.');
     }
     final playerId = _uuid.v4();
-    final isAdult = PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
-    final safeName = isAdult
+    final isCloudEligible =
+        PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
+    final safeName = isCloudEligible
         ? name.trim()
         : PlayerIdentityPrivacy.localLabel(
             DateTime.now().microsecondsSinceEpoch % 100000);
@@ -536,26 +540,29 @@ profileId=${fbUser?.uid ?? 'guest'}''');
       role: Value(role),
       battingStyle: Value(battingStyle),
       bowlingStyle: Value(bowlingStyle),
-      jerseyNumber: Value(isAdult ? normalizedJersey : null),
+      jerseyNumber: Value(isCloudEligible ? normalizedJersey : null),
+      phone: Value(
+          isCloudEligible ? PhoneNumberUtil.normalizeOptional(phone) : null),
       isWicketKeeper: Value(isWicketKeeper),
       createdAt: Value(DateTime.now().millisecondsSinceEpoch),
     ));
     if (addToPermanentTeam) {
       await _db.addPlayerToTeam(teamId, playerId);
     }
-    if (!isAdult) await _db.markMatchPrivacyLocalOnly(matchId);
+    if (!isCloudEligible) await _db.markMatchPrivacyLocalOnly(matchId);
 
     User? fbUser;
     try {
       fbUser = FirebaseAuth.instance.currentUser;
     } catch (_) {}
 
-    if (fbUser != null && _syncManager != null && isAdult) {
+    if (fbUser != null && _syncManager != null && isCloudEligible) {
       final profileId = await SupabaseService.resolveCurrentProfileId();
       final playerPayloadJson = jsonEncode({
         'id': playerId,
         'display_name': name.trim(),
-        'phone_normalized': null,
+        'phone_normalized': PhoneNumberUtil.normalizeOptional(phone),
+        'identity_privacy': identityPrivacy,
         'role': role,
         'batting_style': battingStyle,
         'bowling_style': bowlingStyle,
@@ -613,8 +620,10 @@ profileId=${fbUser?.uid ?? 'guest'}''');
         existingPlayer.phone != null &&
         existingPlayer.phone!.isNotEmpty;
 
-    final isAdult = PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
-    if (isRegistered && isAdult && existingPlayer.name != name.trim()) {
+    final isCloudEligible =
+        PlayerIdentityPrivacy.isCloudEligible(identityPrivacy);
+    final isKnownMinor = PlayerIdentityPrivacy.isKnownMinor(identityPrivacy);
+    if (isRegistered && isCloudEligible && existingPlayer.name != name.trim()) {
       throw StateError(
           'Canonical registered player name is permanent and cannot be modified.');
     }
@@ -623,19 +632,28 @@ profileId=${fbUser?.uid ?? 'guest'}''');
 
     await _db.updatePlayer(PlayersTableCompanion(
       id: Value(playerId),
-      name: Value(isAdult
+      name: Value(isCloudEligible
           ? finalName
-          : (existingPlayer?.identityPrivacy ==
-                  PlayerIdentityPrivacy.youthOrUnknown
-              ? existingPlayer!.name
-              : PlayerIdentityPrivacy.localLabel(
-                  DateTime.now().microsecondsSinceEpoch % 100000))),
+          : isKnownMinor
+              ? PlayerIdentityPrivacy.localLabel(
+                  DateTime.now().microsecondsSinceEpoch % 100000)
+              : (existingPlayer?.name ??
+                  PlayerIdentityPrivacy.localLabel(
+                      DateTime.now().microsecondsSinceEpoch % 100000))),
       identityPrivacy: Value(identityPrivacy),
       role: Value(role),
       battingStyle: Value(battingStyle),
       bowlingStyle: Value(bowlingStyle),
-      jerseyNumber: Value(isAdult ? jerseyNumber?.trim() : null),
-      phone: Value(isAdult ? (phone?.trim() ?? existingPlayer?.phone) : null),
+      jerseyNumber: Value(isCloudEligible
+          ? jerseyNumber?.trim()
+          : isKnownMinor
+              ? null
+              : existingPlayer?.jerseyNumber),
+      phone: Value(isCloudEligible
+          ? (phone?.trim() ?? existingPlayer?.phone)
+          : isKnownMinor
+              ? null
+              : existingPlayer?.phone),
       isCaptain: Value(isCaptain),
       isWicketKeeper: Value(isWicketKeeper),
       createdAt: Value(

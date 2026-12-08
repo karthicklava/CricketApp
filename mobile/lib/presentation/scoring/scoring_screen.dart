@@ -940,6 +940,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
               battingStyle: selection.battingStyle.name,
               bowlingStyle: selection.bowlingStyle.name,
               jerseyNumber: selection.jerseyNumber,
+              phone: selection.phone,
               addToPermanentTeam: selection.addPermanently,
               teamId: team.id,
               isWicketKeeper: selection.isWicketKeeper,
@@ -947,7 +948,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
               identityPrivacy: selection.identityPrivacy,
             );
       final privateIdentity =
-          !PlayerIdentityPrivacy.isCloudEligible(selection.identityPrivacy);
+          PlayerIdentityPrivacy.isKnownMinor(selection.identityPrivacy);
       final existingPrivateCount = [
         ...state.teamA.players,
         ...state.teamB.players,

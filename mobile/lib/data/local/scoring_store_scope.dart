@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:uuid/uuid.dart';
+
 import 'database.dart';
 
 /// Keeps the pre-upgrade database in place, including SQLite sidecar files.
@@ -14,6 +16,46 @@ class ScoringStoreScope {
   final String _legacyBinding;
 
   String get guestBackupOwnerKey => 'guest_backup_owner_$_namespace';
+  final SharedPreferences _prefs;
+  String get _activeKey => 'active_guest_$_namespace';
+  String get activeGuest => _prefs.getString(_activeKey) ?? guest;
+  String _owner(String scope) =>
+      scope == guest ? guestBackupOwnerKey : '${guestBackupOwnerKey}_$scope';
+
+  // Never let a new guest append records to another account's backup source.
+  Future<void> prepareGuest() async {
+    if (_prefs.containsKey(_owner(activeGuest))) {
+      if (!await _prefs.setString(_activeKey, 'guest:${const Uuid().v4()}')) {
+        throw StateError('Unable to open a separate guest store.');
+      }
+    }
+  }
+
+  Future<bool> requestBackup(String uid) async {
+    final scope = activeGuest;
+    final key = _owner(scope);
+    final owner = _prefs.getString(key);
+    if (owner != null && owner != uid) return false;
+    if (owner == null && !await _prefs.setString(key, uid)) return false;
+    return _prefs.setBool('pending_$key', true);
+  }
+
+  Map<String, String> pendingBackups(String uid) {
+    final result = <String, String>{};
+    for (final key in _prefs.getKeys()) {
+      if (key != guestBackupOwnerKey &&
+          !key.startsWith('${guestBackupOwnerKey}_guest:')) continue;
+      if (_prefs.getString(key) != uid) continue;
+      final scope = key == guestBackupOwnerKey
+          ? guest
+          : key.substring(guestBackupOwnerKey.length + 1);
+      if (_prefs.getBool('pending_$key') == true) result['pending_$key'] = scope;
+      final legacy = 'guest_backup_requested_$uid';
+      if (scope == guest && _prefs.getBool(legacy) == true) result[legacy] = scope;
+    }
+    return result;
+  }
+
   final Map<String, AppDatabase> _stores = {};
   final Map<String, ({Future<void> Function() pause, void Function() resume})>
       _accountSync = {};
@@ -37,7 +79,7 @@ class ScoringStoreScope {
   void resumeAccountSync(String? uid) => _accountSync[uid]?.resume();
   final AppDatabase Function(String) _open;
 
-  ScoringStoreScope._(this._namespace, this._legacyBinding, this._open);
+  ScoringStoreScope._(this._namespace, this._legacyBinding, this._open, this._prefs);
 
   static String account(String uid) => 'account:$uid';
 
@@ -63,7 +105,7 @@ class ScoringStoreScope {
       }
     }
     return ScoringStoreScope._(
-      namespace, binding, openDatabase ?? (file) => AppDatabase(fileName: file),
+      namespace, binding, openDatabase ?? (file) => AppDatabase(fileName: file), prefs,
     );
   }
 

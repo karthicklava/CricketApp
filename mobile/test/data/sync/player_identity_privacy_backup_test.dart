@@ -25,7 +25,7 @@ void main() {
     await database.close();
   });
 
-  test('unknown identity stays neutral, local-only, and out of guest backup',
+  test('legacy unknown stays held while standard age-unknown data backs up',
       () async {
     await database.createTeam(TeamsTableCompanion.insert(
       id: 'youth-team',
@@ -51,8 +51,29 @@ void main() {
       identityPrivacy: const Value(PlayerIdentityPrivacy.adult),
       createdAt: 1,
     ));
+    await database.createTeam(TeamsTableCompanion.insert(
+      id: 'standard-team',
+      name: 'Standard squad',
+      shortName: 'SS',
+      createdAt: 1,
+    ));
+    await database.createPlayer(PlayersTableCompanion.insert(
+      id: 'standard-player',
+      name: 'Age Unknown Player',
+      phone: const Value('+919999999999'),
+      identityPrivacy: const Value(PlayerIdentityPrivacy.standard),
+      createdAt: 1,
+    ));
+    await database.createPlayer(PlayersTableCompanion.insert(
+      id: 'known-minor-player',
+      name: 'Private Player 43',
+      identityPrivacy: const Value(PlayerIdentityPrivacy.knownMinor),
+      createdAt: 1,
+    ));
     await database.addPlayerToTeam('youth-team', 'unknown-player');
     await database.addPlayerToTeam('adult-team', 'adult-player');
+    await database.addPlayerToTeam('standard-team', 'standard-player');
+    await database.addPlayerToTeam('youth-team', 'known-minor-player');
     await database.createMatch(MatchesTableCompanion.insert(
       id: 'private-match',
       teamAId: 'youth-team',
@@ -63,17 +84,47 @@ void main() {
       currentScorerDeviceId: 'device',
       createdAt: 1,
     ));
+    await database.createMatch(MatchesTableCompanion.insert(
+      id: 'standard-match',
+      teamAId: 'standard-team',
+      teamBId: 'adult-team',
+      teamASquadJson: Value(jsonEncode(['standard-player'])),
+      teamBSquadJson: Value(jsonEncode(['adult-player'])),
+      scheduledAt: 1,
+      currentScorerDeviceId: 'device',
+      createdAt: 1,
+    ));
+    await database.createMatch(MatchesTableCompanion.insert(
+      id: 'previously-restricted-match',
+      teamAId: 'standard-team',
+      teamBId: 'adult-team',
+      teamASquadJson: Value(jsonEncode(['standard-player'])),
+      teamBSquadJson: Value(jsonEncode(['adult-player'])),
+      privacyLocalOnly: const Value(true),
+      scheduledAt: 1,
+      currentScorerDeviceId: 'device',
+      createdAt: 1,
+    ));
 
     final discovered = await service.discoverLocalGuestData();
     final eligible = service.filterForCloudBackup(discovered);
 
-    expect(discovered.players, hasLength(2));
-    expect(eligible.players.map((player) => player.id), ['adult-player']);
-    expect(eligible.players.single.phone, isNull);
-    expect(eligible.teams.map((team) => team.id), ['adult-team']);
+    expect(discovered.players, hasLength(4));
+    expect(eligible.players.map((player) => player.id),
+        containsAll(['adult-player', 'standard-player']));
+    expect(eligible.players.singleWhere((p) => p.id == 'standard-player').phone,
+        '+919999999999');
+    expect(eligible.teams.map((team) => team.id),
+        containsAll(['adult-team', 'standard-team']));
     expect(eligible.teamMembers.map((member) => member.playerId),
-        ['adult-player']);
-    expect(eligible.matches, isEmpty);
+        containsAll(['adult-player', 'standard-player']));
+    expect(eligible.matches.map((match) => match.id), ['standard-match']);
+    expect((await database.getPlayerById('standard-player'))!.name,
+        'Age Unknown Player');
+    expect(
+        (await database.getMatchById('previously-restricted-match'))!
+            .privacyLocalOnly,
+        isTrue);
     expect(service.lastExcludedPrivateDataCount, greaterThan(0));
     expect((await database.getPlayerById('unknown-player'))!.name,
         'Private Player 42');

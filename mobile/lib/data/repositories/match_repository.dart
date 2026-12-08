@@ -193,9 +193,9 @@ class MatchRepository {
             selectedPlayers.where((p) => p.id == playerId).firstOrNull;
         if (player == null) continue;
         playerNamesById[playerId] =
-            PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
-                ? player.name
-                : PlayerIdentityPrivacy.matchLabel(teamLabel, ++privateIndex);
+            PlayerIdentityPrivacy.isKnownMinor(player.identityPrivacy)
+                ? PlayerIdentityPrivacy.matchLabel(teamLabel, ++privateIndex)
+                : player.name;
       }
     }
 

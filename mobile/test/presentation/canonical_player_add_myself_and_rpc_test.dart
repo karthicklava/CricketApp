@@ -8,6 +8,7 @@ import 'package:cricket_scorer/main.dart';
 import 'package:cricket_scorer/core/auth/auth_repository.dart';
 import 'package:cricket_scorer/core/auth/auth_service.dart';
 import 'package:cricket_scorer/core/auth/auth_state.dart';
+import 'package:cricket_scorer/core/auth/auth_notifier.dart';
 import 'package:cricket_scorer/core/utils/phone_number_util.dart';
 import 'package:cricket_scorer/data/local/database.dart';
 import 'package:cricket_scorer/data/repositories/team_repository.dart';
@@ -253,6 +254,13 @@ void main() {
             sharedPrefsProvider.overrideWithValue(prefs),
             databaseProvider.overrideWithValue(db),
             teamRepositoryProvider.overrideWithValue(teamRepo),
+            authNotifierProvider.overrideWith((ref) => AuthNotifier(
+                  authRepo,
+                  AuthState.authenticated(const AuthUser(
+                    id: 'registered-scorer',
+                    mode: AuthMode.authenticated,
+                  )),
+                )),
           ],
           child: const MaterialApp(
             home: AddPlayersScreen(teamId: 'team_a_100'),

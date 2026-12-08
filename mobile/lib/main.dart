@@ -1,3 +1,4 @@
+import 'presentation/profile/privacy_policy_screen.dart';
 import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -81,7 +82,7 @@ final Provider<AppDatabase> databaseProvider = Provider<AppDatabase>((ref) {
     final uid = state.user?.id;
     if (state.isAuthenticated && uid != null)
       return ScoringStoreScope.account(uid);
-    return state.isGuest ? ScoringStoreScope.guest : 'inactive';
+    return state.isGuest ? stores.activeGuest : 'inactive';
   }));
   return stores.databaseFor(scope);
 });
@@ -663,9 +664,24 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
           return current.isAuthenticated && current.user?.id == uid;
         }
 
-        final guestBackupKey = 'guest_backup_requested_$uid';
-        if (prefs.getBool(guestBackupKey) == true) {
-          final backupService = ref.read(guestBackupServiceProvider);
+        if (ref.read(authNotifierProvider.notifier).takeGuestBackupConflict(uid)) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+            duration: Duration(seconds: 9),
+            content: Text(
+              'Guest backup skipped. These records are linked to another account. '
+              'They remain on this device. Sign in with the original account to back them up.',
+            ),
+          ));
+        }
+        final stores = ref.read(scoringStoreScopeProvider);
+        final legacyKey = 'guest_backup_requested_$uid';
+        final pending = stores?.pendingBackups(uid) ?? {
+          if (prefs.getBool(legacyKey) == true) legacyKey: ScoringStoreScope.guest,
+        };
+        for (final entry in pending.entries) {
+          if (!isCurrentAccount()) return;
+          final guestBackupKey = entry.key;
+          final backupService = ref.read(guestBackupServiceProvider(entry.value));
           final completed = await backupService.startGuestBackup(uid,
               verifiedUserPhone: phone, resolvedProfileId: profileId);
           if (completed) await prefs.remove(guestBackupKey);
@@ -674,7 +690,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
               mounted) {
             ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
               content: Text(
-                'Matches involving youth or age-unknown players remain on this device and were not backed up.',
+                'Some records have privacy restrictions and remain on this device.',
               ),
             ));
           }
@@ -801,7 +817,7 @@ class WelcomeScreen extends ConsumerWidget {
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28.0),
-          child: Column(
+          child: Center(child: SingleChildScrollView(child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               const BrandLogo(size: 96),
@@ -854,8 +870,9 @@ class WelcomeScreen extends ConsumerWidget {
                   ),
                 ),
               ),
+              const WelcomeLegalNotice(),
             ],
-          ),
+          ))),
         ),
       ),
     );

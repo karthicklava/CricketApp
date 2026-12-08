@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/auth/auth_notifier.dart';
 import '../../core/config/env_config.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 import '../../core/services/analytics_service.dart';
 import '../../core/services/crashlytics_service.dart';
 import '../../core/services/supabase_service.dart';
@@ -436,6 +437,10 @@ class CloudRestoreService {
                       Value(p['batting_style'] as String? ?? 'rightHanded'),
                   bowlingStyle:
                       Value(p['bowling_style'] as String? ?? 'notSet'),
+                  identityPrivacy: Value(
+                    p['identity_privacy'] as String? ??
+                        PlayerIdentityPrivacy.standard,
+                  ),
                   jerseyNumber: Value(p['jersey_number'] as String?),
                   isCaptain: Value(p['is_captain'] as bool? ?? false),
                   isWicketKeeper:
@@ -672,7 +677,8 @@ class CloudRestoreService {
       );
     } catch (e, stack) {
       debugPrint('[TurfScore][CLOUD_RESTORE][ERROR] $e\n$stack');
-      CrashlyticsService.recordCloudBackupError(e, stack, stage: 'cloud_restore');
+      CrashlyticsService.recordCloudBackupError(e, stack,
+          stage: 'cloud_restore');
       return CloudRestoreResult(
         isSuccess: false,
         errorMessage: e.toString(),

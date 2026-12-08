@@ -72,21 +72,31 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   /// Continue app usage as Guest.
   Future<void> continueAsGuest() async {
+    if (state.isGuest || state.isLoading) return;
     state = state.copyWith(isLoading: true, clearErrorMessage: true);
+    await _ref?.read(scoringStoreScopeProvider)?.prepareGuest();
     await _repository.setGuestMode();
     state = AuthState.guest();
   }
 
+  String? _blockedGuestBackupUid;
+
+  bool takeGuestBackupConflict(String uid) {
+    if (_blockedGuestBackupUid != uid) return false;
+    _blockedGuestBackupUid = null;
+    return true;
+  }
+
   Future<void> _recordGuestBackupIntent(AuthUser user) async {
     final uid = user.id;
+    _blockedGuestBackupUid = null;
     if (!state.isGuest || uid == null || uid.isEmpty) return;
     final prefs = _ref?.read(sharedPrefsProvider);
     if (prefs == null) return;
     final stores = _ref?.read(scoringStoreScopeProvider);
     if (stores != null) {
-      final owner = prefs.getString(stores.guestBackupOwnerKey);
-      if (owner != null && owner != uid) return;
-      if (!await prefs.setString(stores.guestBackupOwnerKey, uid)) return;
+      if (!await stores.requestBackup(uid)) _blockedGuestBackupUid = uid;
+      return;
     }
     await prefs.setBool('guest_backup_requested_$uid', true);
   }

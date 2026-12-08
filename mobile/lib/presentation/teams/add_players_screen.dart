@@ -44,7 +44,7 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
   String _bowlingStyle = 'notSet';
   bool _isCaptain = false;
   bool _isWicketKeeper = false;
-  String _identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown;
+  String _identityPrivacy = PlayerIdentityPrivacy.standard;
 
   String? _editingPlayerId;
 
@@ -63,9 +63,9 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
   }
 
   String _displayPlayerName(PlayersTableData player) =>
-      PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
-          ? player.name
-          : 'Private Player';
+      PlayerIdentityPrivacy.isKnownMinor(player.identityPrivacy)
+          ? 'Private Player'
+          : player.name;
 
   @override
   void dispose() {
@@ -84,14 +84,15 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     _bowlingStyle = 'notSet';
     _isCaptain = false;
     _isWicketKeeper = false;
-    _identityPrivacy = PlayerIdentityPrivacy.youthOrUnknown;
+    _identityPrivacy = PlayerIdentityPrivacy.standard;
     _editingPlayerId = null;
   }
 
   Future<void> _savePlayer() async {
-    final isAdult = PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy);
-    final name = isAdult ? _nameController.text.trim() : '';
-    if (isAdult && name.isEmpty) {
+    final isCloudEligible =
+        PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy);
+    final name = isCloudEligible ? _nameController.text.trim() : '';
+    if (isCloudEligible && name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Player name is required')),
       );
@@ -207,18 +208,12 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
   void _editPlayer(PlayersTableData player) {
     setState(() {
       _editingPlayerId = player.id;
-      _identityPrivacy =
-          PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)
-              ? PlayerIdentityPrivacy.adult
-              : PlayerIdentityPrivacy.youthOrUnknown;
-      _nameController.text =
-          _identityPrivacy == PlayerIdentityPrivacy.adult ? player.name : '';
-      _jerseyController.text = _identityPrivacy == PlayerIdentityPrivacy.adult
-          ? player.jerseyNumber ?? ''
-          : '';
-      _phoneController.text = _identityPrivacy == PlayerIdentityPrivacy.adult
-          ? player.phone ?? ''
-          : '';
+      _identityPrivacy = player.identityPrivacy;
+      final showIdentity =
+          PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy);
+      _nameController.text = showIdentity ? player.name : '';
+      _jerseyController.text = showIdentity ? player.jerseyNumber ?? '' : '';
+      _phoneController.text = showIdentity ? player.phone ?? '' : '';
       _selectedRole = player.role;
       _battingStyle =
           BattingStyle.values.any((e) => e.name == player.battingStyle)
@@ -1327,6 +1322,9 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
     final wicketkeeper =
         _players.where((player) => player.isWicketKeeper).firstOrNull;
     final playerCount = _players.length;
+    final isGuest = ref.watch(
+      authNotifierProvider.select((state) => state.isGuest),
+    );
 
     final showBatting = _selectedRole == 'batter' ||
         _selectedRole == 'allRounder' ||
@@ -1385,67 +1383,72 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
             ),
             const SizedBox(height: 20),
 
-            // Mode Selection Header: "Add Myself", "Add from TurfScore", "Add Guest Player"
+            // Guest mode has no TurfScore account profile to add to a team.
+            // Keep the account-specific shortcut available after sign-in.
             const Text(
               'Add Players',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
-            const Text(
-              'Choose how you want to add a player to this squad:',
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+            Text(
+              isGuest
+                  ? 'Add players to this squad.'
+                  : 'Choose how you want to add a player to this squad:',
+              style:
+                  const TextStyle(fontSize: 13, color: AppColors.textSecondary),
             ),
             const SizedBox(height: 12),
 
-            // Option 1: Add Myself
-            InkWell(
-              onTap: _showAddMyselfSheet,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F172A),
-                  borderRadius: BorderRadius.circular(12),
-                  border:
-                      Border.all(color: const Color(0xFF334155), width: 1.5),
-                ),
-                child: Row(
-                  children: [
-                    const CircleAvatar(
-                      radius: 18,
-                      backgroundColor: AppColors.primary,
-                      child: Icon(Icons.person_rounded,
-                          color: Colors.white, size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Add Myself',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: Colors.white,
-                            ),
-                          ),
-                          SizedBox(height: 2),
-                          Text(
-                            'Add your TurfScore profile to this team',
-                            style: TextStyle(
-                                fontSize: 12, color: Color(0xFF94A3B8)),
-                          ),
-                        ],
+            if (!isGuest) ...[
+              InkWell(
+                onTap: _showAddMyselfSheet,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A),
+                    borderRadius: BorderRadius.circular(12),
+                    border:
+                        Border.all(color: const Color(0xFF334155), width: 1.5),
+                  ),
+                  child: Row(
+                    children: [
+                      const CircleAvatar(
+                        radius: 18,
+                        backgroundColor: AppColors.primary,
+                        child: Icon(Icons.person_rounded,
+                            color: Colors.white, size: 20),
                       ),
-                    ),
-                    const Icon(Icons.arrow_forward_ios_rounded,
-                        size: 14, color: Color(0xFF94A3B8)),
-                  ],
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Add Myself',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                                color: Colors.white,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Add your TurfScore profile to this team',
+                              style: TextStyle(
+                                  fontSize: 12, color: Color(0xFF94A3B8)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.arrow_forward_ios_rounded,
+                          size: 14, color: Color(0xFF94A3B8)),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
+              const SizedBox(height: 10),
+            ],
 
             // Option 2 & 3: Add Guest Player & Add from TurfScore
             Row(
@@ -1493,50 +1496,52 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: InkWell(
-                    onTap: _showAddRegisteredPlayerSheet,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
-                        borderRadius: BorderRadius.circular(12),
-                        border:
-                            Border.all(color: Colors.grey.shade300, width: 1.5),
-                      ),
-                      child: const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(Icons.person_search_rounded,
-                                  color: Colors.black87, size: 20),
-                              SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  'Add from TurfScore',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
-                                    color: Colors.black87,
+                if (!isGuest) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: InkWell(
+                      onTap: _showAddRegisteredPlayerSheet,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade50,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                              color: Colors.grey.shade300, width: 1.5),
+                        ),
+                        child: const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.person_search_rounded,
+                                    color: Colors.black87, size: 20),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Add from TurfScore',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: Colors.black87,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            'Search registered player by phone',
-                            style: TextStyle(
-                                fontSize: 11, color: AppColors.textSecondary),
-                          ),
-                        ],
+                              ],
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'Search registered player by phone',
+                              style: TextStyle(
+                                  fontSize: 11, color: AppColors.textSecondary),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 16),
@@ -1571,33 +1576,23 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(
-                          value: PlayerIdentityPrivacy.adult,
-                          label: Text('Adult 18+'),
-                        ),
-                        ButtonSegment(
-                          value: PlayerIdentityPrivacy.youthOrUnknown,
-                          label: Text('Youth / unsure'),
-                        ),
-                      ],
-                      selected: {_identityPrivacy},
-                      onSelectionChanged: (selection) {
-                        setState(() {
-                          _identityPrivacy = selection.first;
-                          if (_identityPrivacy != PlayerIdentityPrivacy.adult) {
-                            _nameController.clear();
-                            _phoneController.clear();
-                            _jerseyController.clear();
-                          }
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    if (_identityPrivacy == PlayerIdentityPrivacy.adult) ...[
+                    if (PlayerIdentityPrivacy.isKnownMinor(
+                        _identityPrivacy)) ...[
                       const Text(
-                        'Select Adult 18+ only when you know the player is an adult. Their name and optional phone may be included in authenticated backup.',
+                        'This player is marked as a known minor. Identifying details are not saved, and their match stays on this device until a verified guardian-consent flow is available.',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ] else if (!PlayerIdentityPrivacy.isCloudEligible(
+                        _identityPrivacy)) ...[
+                      const Text(
+                        'This existing player record was previously kept private. It remains excluded from cloud backup until its eligibility is reviewed.',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ] else ...[
+                      const Text(
+                        'Get permission before adding someone’s details. For a minor, select the option below before entering any personal information. Avoid identifying them in team or match names.',
                         style: TextStyle(
                             fontSize: 12, color: AppColors.textSecondary),
                       ),
@@ -1637,11 +1632,29 @@ class _AddPlayersScreenState extends ConsumerState<AddPlayersScreen> {
                           ),
                         ],
                       ),
-                    ] else
-                      const Text(
-                        'No name, phone number, or jersey number is saved for this player. TurfScore uses a neutral label for each match, and matches involving this player stay on this device.',
-                        style: TextStyle(
-                            fontSize: 12, color: AppColors.textSecondary),
+                    ],
+                    if (_editingPlayerId == null ||
+                        PlayerIdentityPrivacy.isCloudEligible(_identityPrivacy))
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        value: PlayerIdentityPrivacy.isKnownMinor(
+                            _identityPrivacy),
+                        title: const Text('This is a known minor'),
+                        subtitle: const Text(
+                          'Use a neutral local identity; do not enter a name or phone.',
+                        ),
+                        onChanged: (isMinor) {
+                          setState(() {
+                            _identityPrivacy = isMinor
+                                ? PlayerIdentityPrivacy.knownMinor
+                                : PlayerIdentityPrivacy.standard;
+                            if (isMinor) {
+                              _nameController.clear();
+                              _phoneController.clear();
+                              _jerseyController.clear();
+                            }
+                          });
+                        },
                       ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(

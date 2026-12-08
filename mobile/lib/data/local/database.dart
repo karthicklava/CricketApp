@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../../core/services/crashlytics_service.dart';
+import '../../core/privacy/player_identity_privacy.dart';
 
 part 'database.g.dart';
 
@@ -497,10 +498,11 @@ class AppDatabase extends _$AppDatabase {
                 await safeAddColumn(
                     matchesTable, matchesTable.privacyLocalOnly);
               }
-              // Existing players have no age/consent classification. Keep their
-              // records intact, but prevent their future match data from being
-              // uploaded until the scorer explicitly classifies them. Historical
-              // migration fixtures can intentionally omit local scoring tables.
+              // Preserve existing players, but hold matches whose identity
+              // privacy value is unknown under the previous policy. The new
+              // player flow uses `standard`; this upgrade never promotes legacy
+              // records or queues their matches for upload. Historical migration
+              // fixtures can intentionally omit local scoring tables.
               if (matchesExist &&
                   await tableExists(playersTable.actualTableName) &&
                   await tableExists(matchSquadMembersTable.actualTableName) &&
@@ -925,7 +927,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// Final local guard before a durable operation is sent to the cloud.
-  /// Unknown identity is treated conservatively as private.
+  /// Legacy unknown identities and known-minor records stay protected.
   Future<bool> isCloudOperationPrivacyBlocked({
     required String entityType,
     required String entityId,
@@ -936,7 +938,8 @@ class AppDatabase extends _$AppDatabase {
     Future<bool> protectedPlayer(String? id) async {
       if (id == null || id.isEmpty) return false;
       final player = await getPlayerById(id);
-      return player == null || player.identityPrivacy != 'adult';
+      return player == null ||
+          !PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy);
     }
 
     if (entityType == 'player') {
@@ -1228,9 +1231,18 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<List<int>> stageGuestBackupOperations(
-    List<SyncQueueTableCompanion> operations,
-  ) =>
+    List<SyncQueueTableCompanion> operations, {
+    Iterable<PlayersTableData> players = const [],
+  }) =>
       transaction(() async {
+        // The durable worker checks privacy in the destination account store.
+        // Keep existing account identities and their restrictions authoritative.
+        for (final player in players) {
+          if (!PlayerIdentityPrivacy.isCloudEligible(player.identityPrivacy)) {
+            throw StateError('Restricted guest player');
+          }
+          await into(playersTable).insert(player, mode: InsertMode.insertOrIgnore);
+        }
         final ids = <int>[];
         for (final operation in operations) {
           final existing = await (select(syncQueueTable)
@@ -1241,6 +1253,20 @@ class AppDatabase extends _$AppDatabase {
                 ..orderBy([(row) => OrderingTerm.desc(row.id)])
                 ..limit(1))
               .getSingleOrNull();
+          if (existing != null &&
+              existing.status == 'blocked' &&
+              existing.errorMessage == 'privacy_local_only' &&
+              existing.payloadJson == operation.payloadJson &&
+              jsonDecode(existing.payloadJson)['_guest_backup'] == true &&
+              !await isCloudOperationPrivacyBlocked(
+                entityType: existing.entityType,
+                entityId: existing.entityId,
+                matchId: existing.matchId,
+                dependencyEntityId: existing.dependencyEntityId,
+                payload: jsonDecode(existing.payloadJson),
+              )) {
+            await updateSyncItemStatus(existing.id, 'pending');
+          }
           ids.add(existing?.id ?? await into(syncQueueTable).insert(operation));
         }
         return ids;

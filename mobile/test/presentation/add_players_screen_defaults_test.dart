@@ -41,7 +41,7 @@ void main() {
       await db.close();
     });
 
-    testWidgets('New player form defaults to private youth or unknown entry',
+    testWidgets('New player form defaults to normal player details',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -50,6 +50,10 @@ void main() {
           overrides: [
             sharedPrefsProvider.overrideWithValue(prefs),
             databaseProvider.overrideWithValue(db),
+            authNotifierProvider.overrideWith((ref) => AuthNotifier(
+                  _UnusedAuthRepository(),
+                  AuthState.guest(),
+                )),
           ],
           child: const MaterialApp(
             home: AddPlayersScreen(teamId: 'team_default_test'),
@@ -63,20 +67,18 @@ void main() {
       expect(find.text('Needs assignment'), findsNWidgets(2));
       expect(find.text('Done'), findsOneWidget);
 
-      // Verify that "Add Guest Player" and "Add from TurfScore" are rendered
+      // Guests can add local players, while profile and directory actions
+      // remain authenticated-only.
       expect(find.text('Add Guest Player'), findsWidgets);
-      expect(find.text('Add from TurfScore'), findsOneWidget);
+      expect(find.text('Add Myself'), findsNothing);
+      expect(find.text('Add from TurfScore'), findsNothing);
 
-      expect(find.text('Youth / unsure'), findsOneWidget);
-      expect(
-          find.textContaining(
-              'No name, phone number, or jersey number is saved'),
-          findsOneWidget);
-      expect(find.text('Player Name *'), findsNothing);
-      await tester.ensureVisible(find.text('Adult 18+'));
-      await tester.tap(find.text('Adult 18+'));
-      await tester.pumpAndSettle();
       expect(find.text('Player Name *'), findsOneWidget);
+      expect(find.text('Phone (Optional)'), findsOneWidget);
+      expect(find.text('Jersey #'), findsOneWidget);
+      expect(find.text('This is a known minor'), findsOneWidget);
+      expect(find.text('Adult 18+'), findsNothing);
+      expect(find.text('Youth / unsure'), findsNothing);
     });
 
     testWidgets(
@@ -115,8 +117,7 @@ void main() {
       expect(find.text('Find Player'), findsOneWidget);
       expect(find.text('+91 '), findsOneWidget);
     });
-    testWidgets('Guest is prompted to sign in before player search',
-        (tester) async {
+    testWidgets('Guest cannot access registered player lookup', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -133,14 +134,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Add from TurfScore'));
-      await tester.pumpAndSettle();
-
-      expect(
-          find.text('Sign in to search registered players.'), findsOneWidget);
-      expect(find.widgetWithText(SnackBarAction, 'Sign in'), findsOneWidget);
-      expect(find.text('Find Player'), findsNothing);
-      expect(find.text('Player Name *'), findsNothing);
+      expect(find.text('Add from TurfScore'), findsNothing);
+      expect(find.text('Add Myself'), findsNothing);
+      expect(find.text('Sign in to search registered players.'), findsNothing);
+      expect(find.text('Player Name *'), findsOneWidget);
     });
   });
 }

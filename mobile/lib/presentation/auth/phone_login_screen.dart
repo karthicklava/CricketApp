@@ -1,3 +1,4 @@
+import '../profile/privacy_policy_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -165,7 +166,7 @@ class _PhoneLoginScreenState extends ConsumerState<PhoneLoginScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'We will send a 6-digit verification code to verify your phone number.',
+                  'We’ll send a 6-digit code to verify your number.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
                 ),
@@ -305,6 +306,7 @@ class _PhoneLoginScreenState extends ConsumerState<PhoneLoginScreen> {
                     ),
                   ),
                 ),
+                const WelcomeLegalNotice(),
               ],
             ),
           ),
