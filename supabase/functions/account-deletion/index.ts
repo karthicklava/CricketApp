@@ -92,43 +92,74 @@ export async function runWorkerOnce(auth: ReturnType<typeof getAuth>, supabase: 
   return true;
 }
 
-export default {
-  async fetch(request: Request): Promise<Response> {
-    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+async function handleRequest(request: Request): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-    try {
-      const auth = firebaseAuth();
-      const supabase = supabaseClient();
+  try {
+    const auth = firebaseAuth();
+    const supabase = supabaseClient();
 
-      if (hasWorkerSecret(request)) {
-        const processed = await runWorkerOnce(auth, supabase);
-        return json({ status: processed ? "processed" : "idle" });
-      }
-
-      const token = /^Bearer ([^\s]+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
-      if (!token) return json({ error: "fresh_phone_authentication_required" }, 401);
-
-      let identity;
-      try {
-        identity = await auth.verifyIdToken(token, true);
-      } catch {
-        return json({ error: "fresh_phone_authentication_required" }, 401);
-      }
-      const authAge = Math.floor(Date.now() / 1000) - identity.auth_time;
-      if (!Number.isInteger(identity.auth_time) || authAge < 0 || authAge > MAX_AUTH_AGE_SECONDS ||
-          identity.firebase?.sign_in_provider !== "phone" || !identity.phone_number || !identity.uid) {
-        return json({ error: "fresh_phone_authentication_required" }, 401);
-      }
-
-      const { data: jobId, error } = await supabase.rpc("request_account_deletion_job", {
-        p_verified_uid: identity.uid,
-      });
-      if (error || typeof jobId !== "string" || jobId.length === 0) {
-        return json({ error: "deletion_request_unavailable" }, 503);
-      }
-      return json({ job_id: jobId, status: "accepted" }, 202);
-    } catch {
-      return json({ error: "deletion_service_unavailable" }, 503);
+    if (hasWorkerSecret(request)) {
+      const processed = await runWorkerOnce(auth, supabase);
+      return json({ status: processed ? "processed" : "idle" });
     }
+
+    const token = /^Bearer ([^\s]+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
+    if (!token) return json({ error: "fresh_phone_authentication_required" }, 401);
+
+    let identity;
+    try {
+      identity = await auth.verifyIdToken(token, true);
+    } catch {
+      return json({ error: "fresh_phone_authentication_required" }, 401);
+    }
+    const authAge = Math.floor(Date.now() / 1000) - identity.auth_time;
+    if (!Number.isInteger(identity.auth_time) || authAge < 0 || authAge > MAX_AUTH_AGE_SECONDS ||
+        identity.firebase?.sign_in_provider !== "phone" || !identity.phone_number || !identity.uid) {
+      return json({ error: "fresh_phone_authentication_required" }, 401);
+    }
+
+    const { data: jobId, error } = await supabase.rpc("request_account_deletion_job", {
+      p_verified_uid: identity.uid,
+    });
+    if (error || typeof jobId !== "string" || jobId.length === 0) {
+      return json({ error: "deletion_request_unavailable" }, 503);
+    }
+    return json({ job_id: jobId, status: "accepted" }, 202);
+  } catch {
+    return json({ error: "deletion_service_unavailable" }, 503);
+  }
+}
+
+export async function withDeletionCors(
+  request: Request,
+  handler: (request: Request) => Promise<Response>,
+  allowedOrigins = Deno.env.get("ACCOUNT_DELETION_ALLOWED_ORIGINS") ?? "",
+): Promise<Response> {
+  const origin = request.headers.get("Origin");
+  if (origin === null) return handler(request);
+
+  const headers = new Headers({ "Vary": "Origin", "Cache-Control": "no-store" });
+  const allowed = allowedOrigins.split(",").map((value) => value.trim());
+  if (!allowed.includes(origin) || !origin.startsWith("https://")) {
+    return new Response(null, { status: 403, headers });
+  }
+  headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "authorization, content-type, apikey");
+
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  if (request.headers.has("x-account-deletion-worker-secret")) {
+    return new Response(null, { status: 403, headers });
+  }
+  const response = await handler(request);
+  const responseHeaders = new Headers(response.headers);
+  headers.forEach((value, key) => responseHeaders.set(key, value));
+  return new Response(response.body, { status: response.status, headers: responseHeaders });
+}
+
+export default {
+  fetch(request: Request) {
+    return withDeletionCors(request, handleRequest);
   },
 };

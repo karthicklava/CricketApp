@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Verify account deletion | TurfScore</title>
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="./deletion.css">
+<script type="module" src="./deletion.js"></script>
+</head>
+<body>
+<header><a class="brand" href="https://karthicklava.github.io/turfscore-support/"><img src="../shield.svg" alt="">TurfScore</a></header>
+<main>
+<p id="environment" hidden>Staging test environment</p>
+<h1>Delete your TurfScore account</h1>
+<p>Verify your registered mobile number to request permanent deletion. You can do this without installing the app.</p>
+<p>Your profile, sign-in identity and personal account information will be removed. Eligible shared completed scorecards may retain match-time player names to preserve other participants' cricket history. Review the <a href="https://karthicklava.github.io/turfscore-support/privacy/">privacy policy</a> for details.</p>
+<p>Firebase processes your number for SMS verification and abuse prevention. Use only your own registered number. Standard SMS rates may apply.</p>
+<section id="phone-step">
+<form id="phone-form">
+<label for="phone">Registered mobile number</label>
+<input id="phone" type="tel" autocomplete="tel" placeholder="+91…" required pattern="[+][1-9][0-9]{7,14}" maxlength="16">
+<div id="recaptcha"></div>
+<button id="send-code" type="submit" disabled>Send verification code</button>
+</form>
+</section>
+<section id="code-step" hidden>
+<form id="code-form">
+<label for="code">Verification code</label>
+<input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+<button type="submit">Verify number</button>
+<button id="restart-code" type="button" class="secondary">Start again</button>
+</form>
+</section>
+<section id="confirm-step" hidden>
+<h2>Confirm permanent deletion</h2>
+<p>Verified number ending in <strong id="masked-number"></strong>. This request is irreversible after processing. Save any offline records you want to keep.</p>
+<form id="delete-form">
+<label class="check"><input id="confirm" type="checkbox" required> I request permanent deletion of my own TurfScore account.</label>
+<button type="submit" class="danger">Permanently delete my account</button>
+<button id="cancel" type="button" class="secondary">Cancel</button>
+</form>
+</section>
+<p id="status" role="status" aria-live="polite">Preparing secure verification…</p>
+<section id="receipt" hidden>
+<h2>Deletion request received</h2>
+<p>Your request has been queued. Keep this reference for support. We aim to complete verified requests within 30 calendar days.</p>
+<code id="reference"></code>
+</section>
+<noscript><p>JavaScript is required for secure phone verification.</p></noscript>
+<p>If you cannot access your registered number, contact <a href="mailto:hello.vi2ai@gmail.com?subject=TurfScore%20account%20deletion%20request">hello.vi2ai@gmail.com</a> for assistance. Never share your OTP with support.</p>
+</main><footer>TurfScore by VI2AI · Karthick Ragunathan, individual developer</footer>
+</body></html>

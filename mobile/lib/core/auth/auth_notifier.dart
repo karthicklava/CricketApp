@@ -204,6 +204,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
     state = state.copyWith(isLoading: true, clearErrorMessage: true);
     try {
+      final active = await _repository.verifyAccountSession(user.id!);
+      if (state.user?.id != user.id || !state.isAuthenticated) return false;
+      if (active == false) {
+        await signOutAfterDeletion();
+        return false;
+      }
       final savedName = await _repository.upsertProfile(
         userId: user.id!,
         displayName: displayName.trim(),
@@ -270,6 +276,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
       );
       return false;
     }
+  }
+
+  /// Re-check on foreground refresh before provisioning or syncing.
+  Future<bool> verifyActiveAccount(String uid) async {
+    final active = await _repository.verifyAccountSession(uid);
+    if (state.user?.id != uid || !state.isAuthenticated) return false;
+    if (active == false) {
+      await signOutAfterDeletion();
+      return false;
+    }
+    // Offline scoring remains usable. Cloud sync must wait for verification.
+    return active == true;
   }
 
   /// Immediately removes a deletion-requesting account from this device.

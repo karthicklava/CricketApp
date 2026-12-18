@@ -99,6 +99,45 @@ void main() {
       expect(authState.user?.mode, equals(AuthMode.unauthenticated));
     });
 
+    test('Remote deletion restores Welcome instead of Create Profile', () async {
+      const uid = 'remote-deleted-user';
+      final mockAuth = MockOfflineAuthService(const AuthUser(
+        id: uid, mode: AuthMode.authenticated,
+      ));
+      await prefs.setString(AuthRepository.keyUserDisplayNameOwner, uid);
+      await prefs.setString(AuthRepository.keyUserDisplayName, 'Former Player');
+      var roleEnsured = false;
+      final repo = AuthRepository(
+        prefs,
+        authService: mockAuth,
+        roleClaimEnsurer: (_) async { roleEnsured = true; },
+        accountSessionVerifier: (identifiedUid) async {
+          expect(identifiedUid, uid);
+          return false;
+        },
+      );
+      final result = await repo.getInitialAuthState();
+      expect(result.mode, AuthMode.unauthenticated);
+      expect(mockAuth.signOutCalls, 1);
+      expect(roleEnsured, isFalse);
+      expect(prefs.getString(AuthRepository.keyUserDisplayNameOwner), isNull);
+      expect(prefs.getString(AuthRepository.keyUserDisplayName), isNull);
+    });
+
+    test('Unavailable verifier preserves named offline account', () async {
+      final mockAuth = MockOfflineAuthService(const AuthUser(
+        id: 'offline-user', displayName: 'Existing Player',
+        mode: AuthMode.authenticated,
+      ));
+      final repo = AuthRepository(prefs,
+        authService: mockAuth,
+        accountSessionVerifier: (_) async => null);
+      final result = await repo.getInitialAuthState();
+      expect(result.mode, AuthMode.authenticated);
+      expect(result.user?.needsProfileSetup, isFalse);
+      expect(mockAuth.signOutCalls, 0);
+    });
+
     test('Deletion sign-out clears personal auth cache and signs out Firebase',
         () async {
       final mockAuth = MockOfflineAuthService(

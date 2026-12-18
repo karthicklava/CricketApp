@@ -13,6 +13,7 @@ import 'firebase_auth_service.dart';
 import 'firebase_role_claim_service.dart';
 
 typedef FirebaseRoleClaimEnsurer = Future<void> Function(String firebaseUid);
+typedef AccountSessionVerifier = Future<bool?> Function(String firebaseUid);
 
 class AuthRepository {
   final SharedPreferences _prefs;
@@ -22,6 +23,7 @@ class AuthRepository {
   final AppDatabase? Function(String uid)? accountDatabase;
   final bool usesAccountScopedStorage;
   final FirebaseRoleClaimEnsurer? roleClaimEnsurer;
+  final AccountSessionVerifier? accountSessionVerifier;
 
   static const String keyUserMode = 'auth_user_mode';
   static const String keyUserDisplayName = 'auth_user_display_name';
@@ -39,6 +41,7 @@ class AuthRepository {
     this.accountDatabase,
     this.usesAccountScopedStorage = false,
     this.roleClaimEnsurer,
+    this.accountSessionVerifier,
   })  : _authService = authService ?? FirebaseAuthService(),
         _identityRepository = identityRepository ?? CloudIdentityRepository(),
         _legacyDatabase = db;
@@ -115,7 +118,13 @@ class AuthRepository {
       if (currentUser != null && currentUser.id != null) {
         debugPrint('[TurfScore][ORDER] step=3 FirebaseUserAvailable');
 
-        await _ensureFirebaseSupabaseRole(currentUser.id!);
+        final uid = currentUser.id!;
+        final active = await verifyAccountSession(uid);
+        if (active == false) {
+          await signOutAfterDeletion(uid);
+          return AuthState.unauthenticated();
+        }
+        await _ensureFirebaseSupabaseRole(uid);
 
         final cachedPhone =
             currentUser.phoneNumber ?? _prefs.getString(keyUserPhone) ?? '';
@@ -209,6 +218,12 @@ class AuthRepository {
     final normalizedPhone = PhoneNumberUtil.normalize(phone);
 
     await _ensureFirebaseSupabaseRole(user.id!);
+    if (await verifyAccountSession(user.id!) == false) {
+      if (_authService.getCurrentUser()?.id == user.id) {
+        await signOutAfterDeletion(user.id!);
+      }
+      throw StateError('This account has been deleted or is pending deletion.');
+    }
 
     // The role-claim service has refreshed the token before any Supabase
     // identity or profile query runs.
@@ -279,6 +294,39 @@ stack=$diagStack''');
     final name = profile.name;
     if (name != null) await _cacheProfileName(user.id!, name);
     return authUser;
+  }
+
+  /// Returns false only when the identity is no longer authorized.
+  /// A timeout or unavailable backend leaves an existing offline session usable.
+  Future<bool?> verifyAccountSession(String expectedUid) async {
+    final verifier = accountSessionVerifier;
+    if (verifier != null) return verifier(expectedUid);
+    if (_authService is! FirebaseAuthService) return null;
+
+    try {
+      final user = fb.FirebaseAuth.instance.currentUser;
+      if (user == null || user.uid != expectedUid) return false;
+      // Cached Firebase users can outlive a remote account deletion.
+      final token = await user.getIdToken(true).timeout(const Duration(seconds: 6));
+      if (token == null || token.isEmpty) return false;
+      if (fb.FirebaseAuth.instance.currentUser?.uid != expectedUid) return false;
+      final client = SupabaseService.client;
+      if (client == null) return null;
+      // This RPC returns null while deletion is pending and during the
+      // stale-token suppression window after the Firebase account is removed.
+      final activeUid = await client
+          .rpc('current_firebase_uid')
+          .timeout(const Duration(seconds: 6));
+      return activeUid == expectedUid;
+    } on fb.FirebaseAuthException catch (error) {
+      if (const {
+        'user-not-found', 'user-disabled', 'user-token-expired',
+        'invalid-user-token', 'invalid-refresh-token', 'user-signed-out',
+      }.contains(error.code)) return false;
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _ensureFirebaseSupabaseRole(String expectedUid) async {

@@ -624,6 +624,8 @@ class _MainScaffoldState extends ConsumerState<MainScaffold>
       final phone = user.phoneNumber ?? '';
       if (uid.isNotEmpty) {
         if (!SupabaseService.isInitialized) return;
+        if (!await ref.read(authNotifierProvider.notifier).verifyActiveAccount(uid)) return;
+        if (!mounted || ref.read(authNotifierProvider).user?.id != uid) return;
         String? profileId = await SupabaseService.resolveCurrentProfileId();
         if (!mounted || ref.read(authNotifierProvider).user?.id != uid) return;
         final identityRepository = CloudIdentityRepository();
