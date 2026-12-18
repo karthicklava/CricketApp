@@ -129,7 +129,10 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   Future<void> _openPrivacyPolicy(BuildContext context) async {
-    const policyUrl = String.fromEnvironment('PRIVACY_POLICY_URL');
+    const policyUrl = String.fromEnvironment(
+      'PRIVACY_POLICY_URL',
+      defaultValue: 'https://karthicklava.github.io/turfscore-support/privacy/',
+    );
     final uri = Uri.tryParse(policyUrl.trim());
     final configured =
         uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;

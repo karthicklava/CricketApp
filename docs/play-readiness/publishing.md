@@ -1,8 +1,15 @@
 # TurfScore public pages
 
-The publishable files are under `public/`. Review all four pages, confirm the responsible developer's legal identity and verify the disclosure against the final release configuration before publishing. VI2AI is the developer brand. The account deletion page uses the VI2AI support inbox and depends on a verified request and fulfillment procedure. Test a request through completion before listing the URL in Google Play.
+The publishable files are under `public/`. Review all four pages, keep the confirmed responsible developer identity current and verify the disclosure against the final release configuration before publishing. Karthick Ragunathan is the individual developer operating under the VI2AI personal brand. The account deletion page uses the VI2AI support inbox and depends on a verified request and fulfillment procedure. Test a request through completion before listing the URL in Google Play.
 
-For free GitHub Pages hosting, copy only the contents of `public/` into a dedicated public repository. In repository Settings → Pages, choose Deploy from a branch, select the publishing branch and /(root), and save. Use the HTTPS address displayed by GitHub for that repository. Open /privacy/, /delete-account/, /terms/ and /contact/ below that address in a signed-out browser on desktop and mobile. Verify navigation and confirm the deletion link opens an email draft with the correct recipient and subject. Use the verified HTTPS addresses in Play Console and add the Privacy Policy link to both guest and signed-in app settings.
+Published on 18 December 2026 in the dedicated public repository [turfscore-support](https://github.com/karthicklava/turfscore-support). Verified all seven resources return HTTP 200 without authentication and match the local reviewed source.
+
+- [Privacy Policy](https://karthicklava.github.io/turfscore-support/privacy/)
+- [Account deletion request](https://karthicklava.github.io/turfscore-support/delete-account/)
+- [Terms and Conditions](https://karthicklava.github.io/turfscore-support/terms/)
+- [Contact and Support](https://karthicklava.github.io/turfscore-support/contact/)
+
+For future updates to GitHub Pages, copy only the contents of `public/` into a dedicated public repository. In repository Settings → Pages, choose Deploy from a branch, select the publishing branch and /(root), and save. Use the HTTPS address displayed by GitHub for that repository. Open /privacy/, /delete-account/, /terms/ and /contact/ below that address in a signed-out browser on desktop and mobile. Verify navigation and confirm the deletion link opens an email draft with the correct recipient and subject. Use the verified HTTPS addresses in Play Console and add the Privacy Policy link to both guest and signed-in app settings.
 
 
 - [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
@@ -10,7 +17,7 @@ For free GitHub Pages hosting, copy only the contents of `public/` into a dedica
 - [India Digital Personal Data Protection Act](https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf)
 - [India commencement notification](https://www.meity.gov.in/static/uploads/2025/11/c56ceae6c383460ca69577428d36828b.pdf)
 
-Build the app with `--dart-define=PRIVACY_POLICY_URL=<published HTTPS privacy policy URL>` and, only after the production deletion migrations and worker are separately approved and deployed, `--dart-define=ACCOUNT_DELETION_URL=<production deletion endpoint>`. Without the second define, the in-app Delete Account action reports that deletion is unavailable. The Profile section exposes the privacy link for guests and signed-in users. Verify both links from guest and signed-in sessions before release.
+Build the app with `--dart-define=PRIVACY_POLICY_URL=https://karthicklava.github.io/turfscore-support/privacy/` and, only after the production deletion migrations and worker are separately approved and deployed, `--dart-define=ACCOUNT_DELETION_URL=<production deletion endpoint>`. Without the second define, the in-app Delete Account action reports that deletion is unavailable. The Profile section exposes the privacy link for guests and signed-in users. Verify both links from guest and signed-in sessions before release.
 
 ## Audience and privacy release checks
 
