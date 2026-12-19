@@ -99,6 +99,18 @@ void main() {
       expect(authState.user?.mode, equals(AuthMode.unauthenticated));
     });
 
+    test('Firebase initialization failure still allows unauthenticated startup',
+        () async {
+      // The test has no initialized Firebase app. Constructing the repository
+      // must succeed so the router can recover to the welcome screen.
+      final repo = AuthRepository(prefs);
+
+      final authState = await repo.getInitialAuthState();
+      expect(authState.mode, AuthMode.unauthenticated);
+      await repo.setGuestMode();
+      expect(prefs.getString(AuthRepository.keyUserMode), isNull);
+    });
+
     test('Remote deletion restores Welcome instead of Create Profile', () async {
       const uid = 'remote-deleted-user';
       final mockAuth = MockOfflineAuthService(const AuthUser(

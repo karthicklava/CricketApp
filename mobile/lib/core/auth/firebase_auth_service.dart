@@ -6,10 +6,16 @@ import 'auth_state.dart';
 
 /// Firebase implementation of [AuthService].
 class FirebaseAuthService implements AuthService {
-  final FirebaseAuth _firebaseAuth;
+  final FirebaseAuth? _injectedFirebaseAuth;
+
+  // Resolve the default app only when an auth operation starts. If native
+  // Firebase initialization fails, repository construction must still work
+  // so the router can present Welcome and allow local guest scoring.
+  FirebaseAuth get _firebaseAuth =>
+      _injectedFirebaseAuth ?? FirebaseAuth.instance;
 
   FirebaseAuthService({FirebaseAuth? firebaseAuth})
-      : _firebaseAuth = firebaseAuth ?? FirebaseAuth.instance;
+      : _injectedFirebaseAuth = firebaseAuth;
 
   @override
   Future<void> initialize() async {
