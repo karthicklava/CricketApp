@@ -43,3 +43,25 @@ WHERE t.table_schema = 'public'
   AND (t.data_type IN ('json', 'jsonb', 'text', 'character varying')
        OR right(t.column_name, 3) = '_id')
 ORDER BY t.table_name, t.ordinal_position;
+
+-- Final compatibility summary (read-only). Before migration, the deletion
+-- objects and player privacy column may be absent. After all 18 candidate
+-- migrations the required flags should be true, legacy_phone_index should
+-- be false, and duplicate_canonical_profiles should be zero.
+SELECT
+  to_regclass('turfscore_deletion.jobs') IS NOT NULL AS deletion_jobs,
+  to_regclass('turfscore_deletion.revoked_identities') IS NOT NULL AS identity_fence,
+  to_regprocedure('public.clean_account_deletion_with_profile(uuid)') IS NOT NULL AS firebase_only_wrapper_dependency,
+  to_regprocedure('public.find_registered_player_by_phone_rpc(text)') IS NOT NULL AS registered_lookup,
+  to_regprocedure('public.reconcile_my_historical_players_rpc()') IS NOT NULL AS historical_reconciliation,
+  to_regprocedure('public.get_participant_scorecard_directory_rpc(uuid[])') IS NOT NULL AS participant_directory,
+  to_regclass('public.idx_players_one_canonical_per_profile') IS NOT NULL AS canonical_index,
+  to_regclass('public.uq_players_phone_normalized') IS NOT NULL AS legacy_phone_index,
+  EXISTS (SELECT FROM information_schema.columns
+          WHERE table_schema='public' AND table_name='players'
+            AND column_name='identity_privacy') AS player_privacy_column,
+  (SELECT count(*) FROM (
+    SELECT claimed_by_profile_id FROM public.players
+    WHERE claimed_by_profile_id IS NOT NULL AND deleted_at IS NULL
+    GROUP BY claimed_by_profile_id HAVING count(*) > 1
+  ) duplicates) AS duplicate_canonical_profiles;

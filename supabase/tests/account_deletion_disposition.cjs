@@ -4,10 +4,39 @@ const { PGlite } = require('@electric-sql/pglite');
 const { pgcrypto } = require('@electric-sql/pglite/contrib/pgcrypto');
 const { createAccountDeletionService } = require('../../functions/account-deletion');
 
+async function openDatabase(container, requireEmpty = true) {
+  if (!container) return new PGlite({ extensions: { pgcrypto } });
+  // Connect through Podman to an isolated local database. Never accept a
+  // remote database URL or a container with external network access.
+  const { execFileSync, spawn } = require('node:child_process');
+  const { Duplex } = require('node:stream');
+  const { Client } = require('pg');
+  assert.match(container, /^turfscore-deletion-rehearsal-[0-9]+$/);
+  assert.equal(execFileSync('podman', ['inspect', container, '--format', '{{.HostConfig.NetworkMode}}'], {encoding:'utf8'}).trim(), 'none');
+  const client = new Client({
+    user: 'postgres', database: 'turfscore_rehearsal', host: '127.0.0.1', port: 5432, ssl: false,
+    stream: () => {
+      const child = spawn('podman', ['exec','-i',container,'nc','127.0.0.1','5432'], {stdio:['pipe','pipe','ignore']});
+      const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });
+      stream.connect = () => { queueMicrotask(() => stream.emit('connect')); return stream; };
+      stream.setNoDelay = () => stream;
+      stream.setKeepAlive = () => stream;
+      child.on('error', error => stream.destroy(error));
+      return stream;
+    },
+  });
+  await client.connect();
+  const result = await client.query("select count(*)::int as count from public.profiles");
+  if (requireEmpty) assert.equal(result.rows[0].count, 0, 'Use a fresh schema-only rehearsal database');
+  return { query: (sql, args) => client.query(sql, args), exec: sql => client.query(sql), close: () => client.end() };
+}
+
 async function run() {
-  const db = new PGlite({ extensions: { pgcrypto } });
+  const container = process.argv[2];
+  const db = await openDatabase(container);
   const uuid = n => '10000000-0000-0000-0000-' + String(n).padStart(12, '0');
   try {
+    if (!container) {
     await db.exec('create role anon; create role authenticated; create role service_role bypassrls');
     for (const migration of [
       '20260825_milestone7_hardened_rls_and_identity_bridge.sql',
@@ -34,11 +63,17 @@ async function run() {
       '20261123_push_notification_system.sql',
       '20261206022000_account_deletion_owned_matches.sql',
       '20261206023000_retain_historical_player_names.sql',
+      '20261206024000_participant_live_scorecard_read.sql',
+      '20261208100000_player_privacy_modes.sql',
+      '20261218120000_delete_firebase_only_identity.sql',
+      '20261218121000_align_canonical_player_uniqueness.sql',
+      '20261219100000_retry_verified_deleted_identity.sql',
     ]) await db.exec(readFileSync('supabase/migrations/' + migration, 'utf8'));
+    }
     await db.exec(readFileSync('docs/play-readiness/deletion-preflight.sql', 'utf8'));
     const owner = uuid(1), member = uuid(2);
     for (const [profile, uid, phone] of [[owner,'scorer','+15550000001'],[member,'member','+15550000002']]) {
-      await db.query('insert into profiles(id,firebase_uid,phone_normalized) values ($1,$2,$3)', [profile,uid,phone]);
+      await db.query('insert into profiles(id,firebase_uid,phone_normalized,display_name) values ($1,$2,$3,$4)', [profile,uid,phone,uid === 'member' ? 'Arjun K' : 'Synthetic Scorer']);
     }
     for (const [player,claim] of [[10,owner],[11,member],[12,null],[13,null]]) {
       await db.query('insert into players(id,display_name,phone_normalized,claimed_by_profile_id) values ($1,$2,$3,$4)',
@@ -92,8 +127,8 @@ async function run() {
     await db.query('insert into turfscore_deletion.archived_matches(match_id) values ($1)', [uuid(30)]);
     await assert.rejects(db.query("update matches set status='live' where id=$1", [uuid(30)]), { code:'55000' });
     await assert.rejects(db.query('delete from match_players where match_id=$1', [uuid(30)]), { code:'55000' });
-    await assert.rejects(db.query('insert into innings(match_id,innings_number) values ($1,1)', [uuid(30)]), { code:'55000' });
-    await db.query('insert into innings(match_id,innings_number) values ($1,1)', [uuid(31)]);
+    await assert.rejects(db.query('insert into innings(id,match_id,innings_number) values ($2,$1,1)', [uuid(30),uuid(42)]), { code:'55000' });
+    await db.query('insert into innings(id,match_id,innings_number) values ($2,$1,1)', [uuid(31),uuid(43)]);
 
     const archive = 'select turfscore_deletion.archive_owned_shared_scorecard($1,$2) as archived';
     assert.equal((await db.query(archive, [uuid(32),owner])).rows[0].archived, false);
@@ -104,8 +139,8 @@ async function run() {
     await db.query('insert into innings(id,match_id,innings_number) values ($1,$2,1)',
       [uuid(40),uuid(38)]);
     await db.query(`
-      insert into deliveries(id,match_id,innings_id,over_number,ball_number,runs_batter,scorer_device_id)
-      values ($1,$2,$3,0,1,4,'private-device')
+      insert into deliveries(id,match_id,innings_id,over_number,ball_number,sequence_in_over,runs_batter,scorer_device_id)
+      values ($1,$2,$3,0,1,1,4,'private-device')
     `, [uuid(41),uuid(38),uuid(40)]);
     assert.equal((await db.query(archive, [uuid(38),member])).rows[0].archived, true);
     assert.deepEqual((await db.query(
@@ -135,7 +170,7 @@ async function run() {
     ]);
     assert.deepEqual((await db.query(lease)).rows, []);
 
-    await assert.rejects(db.query(request, ['missing-user']), { code: '42501' });
+    await assert.rejects(db.query(request, ['']), { code: '22023' });
     await db.exec('reset role');
     await assert.rejects(
       db.query("insert into turfscore_deletion.jobs(firebase_uid) values ('synthetic-user')"),
@@ -328,6 +363,109 @@ async function run() {
     assert.deepEqual((await db.query(
       'select name,owner_profile_id,city,logo_url from teams where id=$1', [uuid(24)],
     )).rows, [{name:'Archived team',owner_profile_id:null,city:null,logo_url:null}]);
+    // A Firebase-only identity can be removed without touching unrelated guest rows.
+    await db.exec('set role service_role');
+    const { rows: [firebaseOnly] } = await db.query(request, ['verified-firebase-only']);
+    assert.equal((await db.query(request, ['verified-firebase-only'])).rows[0].id, firebaseOnly.id);
+    await db.exec('reset role');
+    await assert.rejects(db.query("insert into profiles(firebase_uid,phone_normalized) values ('verified-firebase-only','+15550000088')"), { code: '42501' });
+    await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({sub:'verified-firebase-only',phone_number:'+15550000088'})]);
+    await db.exec('set role authenticated');
+    await assert.rejects(db.query("select bootstrap_user_profile_rpc('Stale account')"), {code:'42501'});
+    await assert.rejects(db.query("select sync_user_identity_rpc('+15550000088','Stale account')"), {code:'42501'});
+    await db.exec('reset role');
+    const unrelated = await db.query('select id, phone_normalized from players order by id');
+    await db.exec('set role service_role');
+    assert.equal((await db.query(clean, [firebaseOnly.id])).rows[0].cleaned, true);
+    assert.equal((await db.query(clean, [firebaseOnly.id])).rows[0].cleaned, true);
+    // Synthetic test substitutes successful Firebase deletion before finalization.
+    assert.equal((await db.query(finish, [firebaseOnly.id])).rows[0].finished, true);
+    await db.exec('reset role');
+    assert.deepEqual((await db.query('select id, phone_normalized from players order by id')).rows, unrelated.rows);
+    assert.deepEqual((await db.query('select stage, firebase_uid from turfscore_deletion.jobs where id=$1',[firebaseOnly.id])).rows,
+      [{stage:'completed',firebase_uid:null}]);
+    await assert.rejects(db.query("insert into profiles(firebase_uid,phone_normalized) values ('verified-firebase-only','+15550000088')"), { code: '42501' });
+    await db.exec('set role authenticated');
+    await assert.rejects(db.query("select bootstrap_user_profile_rpc('Stale account')"), {code:'42501'});
+    await assert.rejects(db.query("select sync_user_identity_rpc('+15550000088','Stale account')"), {code:'42501'});
+    await db.exec('reset role');
+
+    // A fresh verified Firebase-only request during the suppression window
+    // gets a new cleanup job, but the UID remains fenced against provisioning.
+    await db.exec('set role service_role');
+    const { rows: [retryOnly] } = await db.query(request,['verified-firebase-only']);
+    assert.notEqual(retryOnly.id,firebaseOnly.id);
+    assert.equal((await db.query(request,['verified-firebase-only'])).rows[0].id,retryOnly.id);
+    assert.equal((await db.query(clean,[retryOnly.id])).rows[0].cleaned,true);
+    assert.equal((await db.query(finish,[retryOnly.id])).rows[0].finished,true);
+    await db.exec('reset role');
+    assert.equal((await db.query("select current_firebase_uid() as uid")).rows[0].uid,null);
+    assert.deepEqual((await db.query('select id, phone_normalized from players order by id')).rows, unrelated.rows);
+    await assert.rejects(db.query("insert into profiles(firebase_uid,phone_normalized) values ('verified-firebase-only','+15550000088')"), {code:'42501'});
+
+    // Scorecard references must survive production's ON DELETE RESTRICT FKs.
+    const restrictedUid = 'restricted-fk-player';
+    await db.query("insert into profiles(id,firebase_uid,phone_normalized,display_name) values ($1,$2,'+15550000089','Historical Player')", [uuid(60),restrictedUid]);
+    await db.query("insert into players(id,display_name,phone_normalized,claimed_by_profile_id) values ($1,'Historical Player','+15550000089',$2)", [uuid(61),uuid(60)]);
+    await assert.rejects(db.query("insert into players(id,display_name,claimed_by_profile_id) values ($1,'Duplicate canonical',$2)", [uuid(62),uuid(60)]), {code:'23505'});
+    await db.query("insert into matches(id,status,team1_id,team2_id,created_by_profile_id,team_a_captain_id,team_a_wicketkeeper_id) values ($1,'completed',$2,$3,$4,$5,$5)", [uuid(63),uuid(20),uuid(21),owner,uuid(61)]);
+    await db.query('insert into match_players(match_id,player_id,team_id,is_playing_xi) values ($1,$2,$3,true),($1,$4,$5,true)',[uuid(63),uuid(61),uuid(20),uuid(26),uuid(21)]);
+    await db.query('insert into innings(id,match_id,innings_number,opening_striker_id,opening_bowler_id) values ($1,$2,1,$3,$3)',[uuid(64),uuid(63),uuid(61)]);
+    await db.query('insert into deliveries(id,match_id,innings_id,over_number,ball_number,sequence_in_over,runs_batter,striker_id,non_striker_id,bowler_id,dismissed_player_id,fielder_id) values ($1,$2,$3,0,1,1,4,$4,$4,$4,$4,$4)',[uuid(65),uuid(63),uuid(64),uuid(61)]);
+    const scorecardBefore = (await db.query('select id,match_id,innings_id,runs_batter,striker_id,non_striker_id,bowler_id,dismissed_player_id,fielder_id from deliveries where id=$1',[uuid(65)])).rows;
+    await db.exec('set role service_role');
+    const { rows: [restrictedJob] } = await db.query(request,[restrictedUid]);
+    assert.equal((await db.query(clean,[restrictedJob.id])).rows[0].cleaned,true);
+    assert.equal((await db.query(finish,[restrictedJob.id])).rows[0].finished,true);
+    await db.exec('reset role');
+    assert.deepEqual((await db.query('select id,match_id,innings_id,runs_batter,striker_id,non_striker_id,bowler_id,dismissed_player_id,fielder_id from deliveries where id=$1',[uuid(65)])).rows,scorecardBefore);
+    assert.deepEqual((await db.query('select display_name,phone_normalized,claimed_by_profile_id from players where id=$1',[uuid(61)])).rows,[{display_name:'Historical Player',phone_normalized:null,claimed_by_profile_id:null}]);
+
+    if (container) {
+      // Use two real PostgreSQL connections to verify the UID lock closes the
+      // gap between queuing account deletion and creating a missing profile.
+      const other = await openDatabase(container, false);
+      try {
+        await db.exec('begin');
+        const { rows: [raceJob] } = await db.query(request,['race-request-first']);
+        await other.exec("set lock_timeout = '5s'");
+        const otherPid = (await other.query('select pg_backend_pid() as pid')).rows[0].pid;
+        const insertion = other.query("insert into profiles(firebase_uid,phone_normalized) values ('race-request-first','+15550000090')").then(
+          () => ({succeeded:true}), error => ({code:error.code}));
+        let waiting = false;
+        for (let i=0; i<30; i++) {
+          const result = await db.query("select exists(select 1 from pg_locks where pid=$1 and locktype='advisory' and not granted) as waiting",[otherPid]);
+          if (result.rows[0].waiting) { waiting=true; break; }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        assert.equal(waiting,true,'Profile write must wait on the deletion request UID lock');
+        await db.exec('commit');
+        assert.deepEqual(await insertion,{code:'42501'});
+        assert.equal((await db.query(clean,[raceJob.id])).rows[0].cleaned,true);
+        assert.equal((await db.query(finish,[raceJob.id])).rows[0].finished,true);
+
+        // Reverse order: previously started profile setup commits first;
+        // deletion must observe the profile and clean it normally.
+        await db.exec('begin');
+        await db.query("insert into profiles(firebase_uid,phone_normalized) values ('race-profile-first','+15550000091')");
+        const requesting = other.query(request,['race-profile-first']);
+        waiting = false;
+        for (let i=0; i<30; i++) {
+          const result = await db.query("select exists(select 1 from pg_locks where pid=$1 and locktype='advisory' and not granted) as waiting",[otherPid]);
+          if (result.rows[0].waiting) { waiting=true; break; }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        assert.equal(waiting,true,'Deletion request must wait for profile provisioning');
+        await db.exec('commit');
+        const raceProfileJob = (await requesting).rows[0];
+        assert.equal((await db.query(clean,[raceProfileJob.id])).rows[0].cleaned,true);
+        assert.equal((await db.query(finish,[raceProfileJob.id])).rows[0].finished,true);
+        assert.equal((await db.query("select count(*)::int as count from profiles where firebase_uid='race-profile-first'")).rows[0].count,0);
+      } finally {
+        await db.exec('rollback');
+        await other.close();
+      }
+    }
     for (const role of ['anon','authenticated']) {
       await db.exec('set role ' + role);
       await assert.rejects(db.query(sql,[owner]), { code:'42501' });
@@ -344,4 +482,4 @@ async function run() {
     await db.close();
   }
 }
-run().catch(error => { console.error(error.message); process.exitCode = 1; });
+run().catch(error => { console.error(error.stack); process.exitCode = 1; });

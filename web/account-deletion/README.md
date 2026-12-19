@@ -3,7 +3,7 @@
 The staging test form is hosted at https://phoneauthtest-2cc31.web.app/delete-account/.
 It is deliberately separate from the public policy pages. The browser uses Firebase phone authentication with reCAPTCHA and in-memory authentication state. After verification, the user explicitly confirms deletion. The existing Supabase account-deletion function verifies the Firebase token, requires recent phone authentication, and resolves the UID from that token. The worker handles queued deletion and retries. The page displays an accepted request reference and never describes an accepted job as completed.
 
-The form is for existing accounts. Firebase phone sign-in can create a Firebase-only identity for a number with no prior Firebase user. The current worker requires an existing TurfScore profile and rejects this case. Do not provision a profile or canonical player in the web form. Resolve and test handling of Firebase-only identities before production release.
+The form uses verified phone authentication. Firebase may create a sign-in identity for a number without an existing Firebase user. Migration 20261218120000 allows a confirmed request to delete a Firebase-only identity even when no TurfScore profile exists. The web form does not provision a profile or canonical player. If the user cancels before submitting, Firebase may retain the sign-in identity. A verified request can remove it later. The deletion worker leaves unrelated guest player records untouched. Migration 20261219100000 also allows a freshly verified Firebase-only identity to request cleanup during the deletion suppression window. The marker continues to prevent profile recreation with that UID.
 
 ## Staging configuration and deployment
 
