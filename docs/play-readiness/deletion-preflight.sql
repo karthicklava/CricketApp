@@ -45,7 +45,7 @@ WHERE t.table_schema = 'public'
 ORDER BY t.table_name, t.ordinal_position;
 
 -- Final compatibility summary (read-only). Before migration, the deletion
--- objects and player privacy column may be absent. After all 18 candidate
+-- objects and player privacy column may be absent. After all 19 candidate
 -- migrations the required flags should be true, legacy_phone_index should
 -- be false, and duplicate_canonical_profiles should be zero.
 SELECT

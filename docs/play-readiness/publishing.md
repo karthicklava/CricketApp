@@ -1,15 +1,16 @@
 # TurfScore public pages
 
-The publishable files are under `public/`. Review all four pages, keep the confirmed responsible developer identity current and verify the disclosure against the final release configuration before publishing. Karthick Ragunathan is the individual developer operating under the VI2AI personal brand. The account deletion page uses the VI2AI support inbox and depends on a verified request and fulfillment procedure. Test a request through completion before listing the URL in Google Play.
+The publishable files are under `public/`. Review all four pages, keep the confirmed responsible developer identity current and verify the disclosure against the final release configuration before publishing. Karthick Ragunathan is the individual developer operating under the VI2AI personal brand. The account deletion page links to the verified production phone-OTP form, with the VI2AI support inbox available for users unable to access their registered number. The production web and in-app deletion flows were tested through completion.
 
 Published on 18 December 2026 in the dedicated public repository [turfscore-support](https://github.com/karthicklava/turfscore-support). Verified all seven resources return HTTP 200 without authentication and match the local reviewed source.
 
 - [Privacy Policy](https://karthicklava.github.io/turfscore-support/privacy/)
-- [Account deletion request](https://karthicklava.github.io/turfscore-support/delete-account/)
+- [Account deletion request for Google Play](https://turfscore-app.web.app/delete-account/)
+- [Account deletion information and email support](https://karthicklava.github.io/turfscore-support/delete-account/)
 - [Terms and Conditions](https://karthicklava.github.io/turfscore-support/terms/)
 - [Contact and Support](https://karthicklava.github.io/turfscore-support/contact/)
 
-For future updates to GitHub Pages, copy only the contents of `public/` into a dedicated public repository. In repository Settings → Pages, choose Deploy from a branch, select the publishing branch and /(root), and save. Use the HTTPS address displayed by GitHub for that repository. Open /privacy/, /delete-account/, /terms/ and /contact/ below that address in a signed-out browser on desktop and mobile. Verify navigation and confirm the deletion link opens an email draft with the correct recipient and subject. Use the verified HTTPS addresses in Play Console and add the Privacy Policy link to both guest and signed-in app settings.
+For future updates to GitHub Pages, copy only the contents of `public/` into a dedicated public repository. In repository Settings → Pages, choose Deploy from a branch, select the publishing branch and /(root), and save. Use the HTTPS address displayed by GitHub for that repository. Open /privacy/, /delete-account/, /terms/ and /contact/ below that address in a signed-out browser on desktop and mobile. Verify navigation and confirm the deletion link opens the branded secure OTP page and that the email fallback opens a draft with the correct recipient and subject. Use the verified HTTPS addresses in Play Console and add the Privacy Policy link to both guest and signed-in app settings.
 
 
 - [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)

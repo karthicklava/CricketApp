@@ -32,3 +32,7 @@ firebase deploy --only hosting --project phoneauthtest-2cc31
 Verify the page, real reCAPTCHA, invalid OTP rejection, correct OTP and explicit confirmation using a disposable test account. Verify the requested job completes, the Firebase user is absent, the Supabase profile is detached/deleted, stale sessions are rejected, and no unrelated matches change. The email support link remains available for account recovery or users who cannot access their phone. Do not send OTPs through email.
 
 Production hosting, allowed origins, Firebase Web app configuration, and deployment require separate approval. Do not enable billing or paid infrastructure for the staging test.
+
+## Production branded site
+
+The approved public production form is https://turfscore-app.web.app/delete-account/. It is a secondary Hosting site in Firebase project `turfscore-d4c04`, using the same production Auth project and Supabase endpoint. Configure the Hosting deployment with `hosting.site` set to `turfscore-app`, the public Web SDK configuration, `origin: "https://turfscore-app.web.app"`, `staging: false`, and the production deletion endpoint. Authorize `turfscore-app.web.app` in Firebase Auth. The current production allowlist also retains `https://turfscore-d4c04.web.app` for the existing default site. Deploy only the intended Hosting site. Keep environment-specific generated `config.js` files out of version control.

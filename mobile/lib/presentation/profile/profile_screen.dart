@@ -938,8 +938,10 @@ class _DeletionOtpDialogState extends State<_DeletionOtpDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
         title: const Text('Verify your phone'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('We will send a code to ${widget.phoneNumber}.'),
             const SizedBox(height: 12),
@@ -960,23 +962,31 @@ class _DeletionOtpDialogState extends State<_DeletionOtpDialog> {
             if (_sending)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
-                child: CircularProgressIndicator(),
+                child: Center(child: CircularProgressIndicator()),
               ),
+            const SizedBox(height: 16),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _sending ? null : () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: _sending ? null : _sendCode,
+                  child: const Text('Resend'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            FilledButton(
+              style:
+                  FilledButton.styleFrom(backgroundColor: AppColors.wicketRed),
+              onPressed: _sending ? null : _verifyCode,
+              child: const Text('Verify & Delete', textAlign: TextAlign.center),
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: _sending ? null : () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: _sending ? null : _sendCode,
-            child: const Text('Resend'),
-          ),
-          FilledButton(
-            onPressed: _sending ? null : _verifyCode,
-            child: const Text('Verify & Delete'),
-          ),
-        ],
       );
 }
