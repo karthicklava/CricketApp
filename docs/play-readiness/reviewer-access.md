@@ -32,7 +32,7 @@ Sign in once before Play submission so the reviewer account has a Firebase ident
 2. Tap **Continue with Mobile Number**.
 3. Enter the dedicated fictional test number configured in Firebase and the corresponding configured test code. Do not use a real person's number or publish the code in this guide.
 4. Complete **Profile Setup** once (for example, name `TurfScore Reviewer`, role `All-Rounder`).
-5. The deployed `assignSupabaseRoleOnCreate` Firebase Authentication trigger assigns the custom role to a newly created phone-auth account. The app refreshes the Firebase token before it calls authenticated Supabase APIs. Confirm the trigger is active in the production Firebase project before relying on this reviewer flow. Do not put a Firebase service-account file in the repository or in Play Console. If an already-existing test account lacks the claim, the owner must repair it with a trusted admin workflow outside the app.
+5. The deployed production `firebase-role-claim` Edge Function verifies the current Firebase phone identity and deletion fence before assigning the authenticated role. The app refreshes the Firebase token before calling authenticated Supabase APIs. Verify sign-in with the dedicated reviewer account on the Play-distributed app. Do not put a Firebase service-account file in the repository or in Play Console. If an already-existing test account lacks the claim, the owner must repair it with a trusted admin workflow outside the app.
 
 ---
 

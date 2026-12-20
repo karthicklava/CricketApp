@@ -28,4 +28,8 @@ Version **1.0.1 (2)** adds a targeted keep rule for Firebase `ComponentRegistrar
 
 - Artifact: `.artifacts/first-release/TurfScore-1.0.1-build-2.aab`.
 - SHA-256: `7cfa26c1816743d28aa4261e2db95360283590800f2c5b2d73d0d512feaa5c2d`.
-- The owner provided the current classical Play app-signing SHA-1 and SHA-256 fingerprints, which were added to the production Firebase Android app and verified. Test the Play-distributed build 2, including OTP and notifications; this is still pending the owner's internal-track upload.
+- The owner provided the current classical Play app-signing SHA-1 and SHA-256 fingerprints, which were added to the production Firebase Android app and verified. The owner published build 2 to internal testing and installed it directly from Google Play.
+
+## Google Play internal-track device verification
+
+The installed APK was confirmed as version 1.0.1 (2), installer `com.android.vending`. Its actual signer differed from the supplied current classical signing key, so its independently verified SHA-1 and SHA-256 were also registered in production Firebase without removing existing certificates. Startup logs confirm Firebase initialized without the prior registrar failure, Crashlytics collection remained disabled and Supabase connectivity passed. The owner confirmed OTP sign-in, existing profile and match history. The registered FCM device and authenticated profile were cross-checked. Two labeled notifications were sent to the verified account through the normal production trigger: both returned HTTP 200 with one accepted device and zero failures. The phone logged a background callback one second after the first response and confirmed the second notification through the foreground listener. Play-installed startup, login, history and foreground/background push callbacks are verified. System-tray visual notification presentation was not independently confirmed. Closed-test enrollment and reviewer-access provisioning remain pending.
