@@ -9,7 +9,7 @@ TurfScore lets users score matches locally via **Continue as Guest**, while acco
 
 Because Google Play reviewers cannot access a personal SMS inbox, follow this guide to provision a **reusable Firebase Phone Auth test number** with **pre-seeded Supabase sample data** and verify it on a fresh Play-installed build.
 
-> **Production setup is not complete yet.** The sample-data fixture is documented for staging and must not be run in production without separate owner approval. Do not paste the instructions below into Play Console or claim reviewer access is ready until a dedicated test account and synthetic production sample data have been provisioned and verified.
+> **Production account and sample data verified on 20 December 2026.** The owner approved the dedicated test account and one-time production fixture. Firebase confirmed the active authenticated identity; the transaction preserved all pre-existing rows and the authenticated RLS checks passed. Final device screen confirmation is pending. Keep the fixed OTP in the restricted Play Console Sign-in details only. Do not rerun the production fixture without reviewing the outcome and obtaining approval.
 
 ---
 
@@ -48,7 +48,7 @@ This idempotent script populates:
 - **6 Players** across both teams
 - **1 Completed Match** (`Turf Hawks won by 6 runs`, 12 deliveries) giving the reviewer **13\* (4b, 1x4, 1x6)** batting and **1.0-0-11-1** bowling in **My Statistics**
 - **1 Draft Match** (`Evening Turf Practice T10`) so reviewers can test match launch/scoring immediately
-- **2 Unread Notifications** so the notification bell badge and feed are non-empty
+- **At least 2 Unread Notifications** so the notification bell badge and feed are non-empty (the production team membership trigger also generated an additional notification).
 
 Re-running `reviewer-sample-data.sql` upserts deterministic sample records. Treat it as a data-mutating fixture, not a read-only script.
 
@@ -92,8 +92,12 @@ Before submitting to Production, verify on an **Internal Testing** track build i
    - Either tap **Sign In to Back Up** from Guest Profile or restart/clear data and tap **Continue with Mobile Number**.
    - Enter the dedicated fictional `+91` test number and configured test code from the restricted Play Console credential entry.
    - Confirm login lands directly on Home (skipping Profile Setup).
-   - Confirm **Teams**, **Matches** (completed & draft), **Profile → My Statistics** (`13` runs, `1` wicket), and **Notifications** restore cleanly.
+   - Confirm **Teams**, **Matches** (completed & draft), **Profile → My Statistics** (`13` runs, `1` wicket), and **Notifications** restore cleanly. The production authenticated RLS and delivery queries returned these exact values; verify the device UI after refreshing or reopening.
    - Test **Teams → Add Players → Add Myself** and **Notification Settings**.
    - Confirm **Sign Out** returns cleanly to `/welcome`.
 
 6. Test the deletion path with the synthetic reviewer account if required by the review. After deletion, use the configured Firebase test number again to create a new Firebase UID and profile; this does not reclaim the deleted account's history. Re-seed only the synthetic fixture for that new profile. Never use a real user's account for this test. Production deletion must not be enabled until the production worker and migrations are separately approved and verified.
+
+## Production reviewer verification — 20 December 2026
+
+The owner created the dedicated fictional phone-auth profile on the Play-installed app. Firebase Admin confirmed it is active, has the authenticated role and owns the configured phone number. The production schema rehearsal exposed a UUID/text difference in delivery innings references; the fixture now declares those variables using the actual column type and rejects fixture identifiers associated with unrelated records. The seed was tested twice on a network-disabled production-schema database and the complete guarded first-run transaction was separately rehearsed with an unrelated synthetic profile. The initial production attempt rolled back on a wrapper syntax error; after correction and local rehearsal the approved transaction committed, verified all pre-existing row digests remained identical, and created only reviewer sample records. Authenticated RLS reads returned one reviewer profile, zero unrelated profiles, two teams, six players, one completed match, one draft, two innings, 12 deliveries and three notifications. Delivery aggregates returned 13 runs off four balls and a wicket for 11 runs. The physical device was disconnected at the final check, so verify the synced sample screens before completing the declaration. No real account data was changed.

@@ -43,6 +43,8 @@ DECLARE
     v_draft_match_id     UUID := '33333333-cccc-4333-8333-000000000002';
     v_inn1_id            UUID := '44444444-dddd-4444-8444-000000000001';
     v_inn2_id            UUID := '44444444-dddd-4444-8444-000000000002';
+    v_delivery_inn1_id  public.deliveries.innings_id%TYPE;
+    v_delivery_inn2_id  public.deliveries.innings_id%TYPE;
 
     -- Deterministic delivery IDs (1..12)
     v_d1  UUID := '55555555-eeee-4555-8555-000000000001';
@@ -68,8 +70,10 @@ BEGIN
     SELECT id INTO v_profile_id
     FROM public.profiles
     WHERE phone_normalized = v_reviewer_phone
+      AND lower(trim(display_name)) = 'turfscore reviewer'
       AND deleted_at IS NULL
-    LIMIT 1;
+    LIMIT 1
+    FOR UPDATE;
 
     IF v_profile_id IS NULL THEN
         RAISE EXCEPTION 'No active reviewer profile found. Sign in once with the dedicated Firebase test number and complete Profile Setup before running this fixture.';
@@ -84,6 +88,32 @@ BEGIN
 
     IF v_reviewer_player_id IS NULL THEN
         RAISE EXCEPTION 'No canonical player found for the reviewer profile. Complete Profile Setup in the app first.';
+    END IF;
+
+    -- Staging and production can use different types for the delivery innings
+    -- reference. Assign the UUIDs to variables of the actual column type.
+    v_delivery_inn1_id := v_inn1_id;
+    v_delivery_inn2_id := v_inn2_id;
+
+    -- Never adopt deterministic fixture IDs belonging to another account.
+    IF EXISTS (SELECT 1 FROM public.players
+        WHERE id IN (v_p_teammate_1, v_p_teammate_2, v_p_opp_1, v_p_opp_2, v_p_opp_3)
+          AND (created_by_profile_id IS DISTINCT FROM v_profile_id
+               OR claimed_by_profile_id IS NOT NULL))
+      OR EXISTS (SELECT 1 FROM public.teams
+        WHERE id IN (v_team_hawks, v_team_strikers)
+          AND owner_profile_id IS DISTINCT FROM v_profile_id)
+      OR EXISTS (SELECT 1 FROM public.matches
+        WHERE id IN (v_completed_match_id, v_draft_match_id)
+          AND created_by_profile_id IS DISTINCT FROM v_profile_id)
+      OR EXISTS (SELECT 1 FROM public.innings
+        WHERE id IN (v_inn1_id, v_inn2_id)
+          AND match_id IS DISTINCT FROM v_completed_match_id)
+      OR EXISTS (SELECT 1 FROM public.deliveries
+        WHERE id IN (v_d1, v_d2, v_d3, v_d4, v_d5, v_d6, v_d7, v_d8, v_d9, v_d10, v_d11, v_d12)
+          AND match_id IS DISTINCT FROM v_completed_match_id)
+    THEN
+        RAISE EXCEPTION 'Reviewer sample IDs are already associated with unrelated records.';
     END IF;
 
     -- 3. Upsert sample teammates and opponents (phone_normalized = NULL to avoid real-user phone collisions)
@@ -286,20 +316,20 @@ BEGIN
         scorer_device_id, created_at, deleted_at
     ) VALUES
         -- Innings 1 (Turf Hawks batting: 17/1 in 1.0 over; Reviewer 13* off 4 balls)
-        (v_d1,  v_completed_match_id, v_inn1_id::text, 0, 1, 1,  1, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 4, 'none', 0, 0, 0, 0, 0, 0, TRUE, TRUE,  FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '1 minute',  NULL),
-        (v_d2,  v_completed_match_id, v_inn1_id::text, 0, 2, 2,  2, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 6, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, TRUE,  NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '2 minutes', NULL),
-        (v_d3,  v_completed_match_id, v_inn1_id::text, 0, 3, 3,  3, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 2, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '3 minutes', NULL),
-        (v_d4,  v_completed_match_id, v_inn1_id::text, 0, 4, 4,  4, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 1, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '4 minutes', NULL),
-        (v_d5,  v_completed_match_id, v_inn1_id::text, 0, 5, 5,  5, v_p_teammate_1,       v_reviewer_player_id, v_p_opp_3, 4, 'none', 0, 0, 0, 0, 0, 0, TRUE, TRUE,  FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '5 minutes', NULL),
-        (v_d6,  v_completed_match_id, v_inn1_id::text, 0, 6, 6,  6, v_p_teammate_1,       v_reviewer_player_id, v_p_opp_3, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, 'bowled', v_p_teammate_1, NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '6 minutes', NULL),
+        (v_d1,  v_completed_match_id, v_delivery_inn1_id, 0, 1, 1,  1, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 4, 'none', 0, 0, 0, 0, 0, 0, TRUE, TRUE,  FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '1 minute',  NULL),
+        (v_d2,  v_completed_match_id, v_delivery_inn1_id, 0, 2, 2,  2, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 6, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, TRUE,  NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '2 minutes', NULL),
+        (v_d3,  v_completed_match_id, v_delivery_inn1_id, 0, 3, 3,  3, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 2, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '3 minutes', NULL),
+        (v_d4,  v_completed_match_id, v_delivery_inn1_id, 0, 4, 4,  4, v_reviewer_player_id, v_p_teammate_1,       v_p_opp_3, 1, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '4 minutes', NULL),
+        (v_d5,  v_completed_match_id, v_delivery_inn1_id, 0, 5, 5,  5, v_p_teammate_1,       v_reviewer_player_id, v_p_opp_3, 4, 'none', 0, 0, 0, 0, 0, 0, TRUE, TRUE,  FALSE, NULL,     NULL,           NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '5 minutes', NULL),
+        (v_d6,  v_completed_match_id, v_delivery_inn1_id, 0, 6, 6,  6, v_p_teammate_1,       v_reviewer_player_id, v_p_opp_3, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, 'bowled', v_p_teammate_1, NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '6 minutes', NULL),
 
         -- Innings 2 (Metro Strikers batting: 11/1 in 1.0 over; Reviewer 1.0-0-11-1)
-        (v_d7,  v_completed_match_id, v_inn2_id::text, 0, 1, 7,  1, v_p_opp_1,            v_p_opp_2,            v_reviewer_player_id, 4, 'none', 0, 0, 0, 0, 0, 0, TRUE, TRUE,  FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '10 minutes', NULL),
-        (v_d8,  v_completed_match_id, v_inn2_id::text, 0, 2, 8,  2, v_p_opp_1,            v_p_opp_2,            v_reviewer_player_id, 1, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '11 minutes', NULL),
-        (v_d9,  v_completed_match_id, v_inn2_id::text, 0, 3, 9,  3, v_p_opp_2,            v_p_opp_1,            v_reviewer_player_id, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, 'caught', v_p_opp_2, v_p_teammate_1, 'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '12 minutes', NULL),
-        (v_d10, v_completed_match_id, v_inn2_id::text, 0, 4, 10, 4, v_p_opp_3,            v_p_opp_1,            v_reviewer_player_id, 6, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, TRUE,  NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '13 minutes', NULL),
-        (v_d11, v_completed_match_id, v_inn2_id::text, 0, 5, 11, 5, v_p_opp_3,            v_p_opp_1,            v_reviewer_player_id, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '14 minutes', NULL),
-        (v_d12, v_completed_match_id, v_inn2_id::text, 0, 6, 12, 6, v_p_opp_3,            v_p_opp_1,            v_reviewer_player_id, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '15 minutes', NULL);
+        (v_d7,  v_completed_match_id, v_delivery_inn2_id, 0, 1, 7,  1, v_p_opp_1,            v_p_opp_2,            v_reviewer_player_id, 4, 'none', 0, 0, 0, 0, 0, 0, TRUE, TRUE,  FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '10 minutes', NULL),
+        (v_d8,  v_completed_match_id, v_delivery_inn2_id, 0, 2, 8,  2, v_p_opp_1,            v_p_opp_2,            v_reviewer_player_id, 1, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '11 minutes', NULL),
+        (v_d9,  v_completed_match_id, v_delivery_inn2_id, 0, 3, 9,  3, v_p_opp_2,            v_p_opp_1,            v_reviewer_player_id, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, 'caught', v_p_opp_2, v_p_teammate_1, 'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '12 minutes', NULL),
+        (v_d10, v_completed_match_id, v_delivery_inn2_id, 0, 4, 10, 4, v_p_opp_3,            v_p_opp_1,            v_reviewer_player_id, 6, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, TRUE,  NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '13 minutes', NULL),
+        (v_d11, v_completed_match_id, v_delivery_inn2_id, 0, 5, 11, 5, v_p_opp_3,            v_p_opp_1,            v_reviewer_player_id, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '14 minutes', NULL),
+        (v_d12, v_completed_match_id, v_delivery_inn2_id, 0, 6, 12, 6, v_p_opp_3,            v_p_opp_1,            v_reviewer_player_id, 0, 'none', 0, 0, 0, 0, 0, 0, TRUE, FALSE, FALSE, NULL,     NULL,      NULL,           'reviewer_seed', NOW() - INTERVAL '1 day' + INTERVAL '15 minutes', NULL);
 
     -- 11. Upsert sample notifications so notification badge & feed are populated
     IF to_regclass('public.notifications') IS NOT NULL THEN
